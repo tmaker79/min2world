@@ -17,11 +17,7 @@ import { DevelopmentPanel } from './components/DevelopmentPanel'
 import { FirstTurnGuide } from './components/FirstTurnGuide'
 import { GameResultPanel } from './components/GameResultPanel'
 import { GameMap } from './components/GameMap'
-import type {
-  CombatAnimation,
-  CombatAnimationPhase,
-  MapTileActivationSource,
-} from './components/GameMap'
+import type { MapTileActivationSource } from './components/GameMap'
 import { HelpPanel } from './components/HelpPanel'
 import { InfoPanel } from './components/InfoPanel'
 import type { FoundingKind } from './components/InfoPanel'
@@ -55,11 +51,8 @@ import {
   getFactionIncome,
   getProducibleUnitTypes,
   getSiteAt,
-  getSiteMaxHp,
   getUnitAt,
   positionKey,
-  resolveCombat,
-  resolveSiteCombat,
   SITE_STATS,
   UNIT_STATS,
 } from './game/rules'
@@ -79,6 +72,7 @@ import {
   getFactionUpkeep,
   getFactionUpkeepReserve,
 } from './game/upkeep'
+import { useCombatAnimation } from './hooks/useCombatAnimation'
 import { useAiTurn } from './hooks/useAiTurn'
 import { useMapPan } from './hooks/useMapPan'
 import { useMapZoom } from './hooks/useMapZoom'
@@ -124,20 +118,6 @@ type SidebarContent =
     }
   | { kind: 'empty' }
 
-function getCombatTimings(units: readonly Unit[], attackerId: string) {
-  const reducedMotion = window.matchMedia?.(
-    '(prefers-reduced-motion: reduce)',
-  ).matches
-  const usesArrowVolley = units.some(
-    (unit) => unit.id === attackerId && unit.type === 'archer',
-  )
-  return reducedMotion
-    ? { hit: 20, complete: 70 }
-    : usesArrowVolley
-      ? { hit: 900, complete: 1300 }
-      : { hit: 220, complete: 560 }
-}
-
 function GameApp({
   initialState,
   showFirstTurnGuide,
@@ -151,19 +131,6 @@ function GameApp({
     useLocalization()
   const [{ game: state, summary, movement }, dispatch] = useReducer(gameSessionReducer, initialState, createGameSession)
   const tappedTargetRef = useRef<{ attackerId: string; tileKey: string }>(undefined)
-  const [activeCombat, setActiveCombat] = useState<
-    Omit<CombatAnimation, 'phase'>
-  >()
-  const [combatPhase, setCombatPhase] = useState<CombatAnimationPhase>('attack')
-  const [activeSiteAttack, setActiveSiteAttack] = useState<{
-    attackerId: string
-    attackerPosition: GameState['units'][number]['position']
-    siteId: string
-    sitePosition: GameState['sites'][number]['position']
-    damage: number
-    captured: boolean
-  }>()
-  const [siteAttackAnnouncement, setSiteAttackAnnouncement] = useState<string>()
   const [saveSlot, setSaveSlot] = useState(() =>
     inspectSavedGame(undefined, initialState.gameMode),
   )
@@ -193,6 +160,17 @@ function GameApp({
   }>()
   const [activeMoveUnitId, setActiveMoveUnitId] = useState<string>()
   const [activeAttackUnitId, setActiveAttackUnitId] = useState<string>()
+  const clearCombatSelections = useCallback(() => {
+    setActiveMoveUnitId(undefined)
+    setActiveAttackUnitId(undefined)
+    setProductionUnitType(undefined)
+    setActiveSiteTab(undefined)
+    setDevelopmentFootprintIndex(0)
+  }, [])
+  const {
+    activeCombat, activeSiteAttack, combatActive, combatPhase, siteAttackAnnouncement,
+    startCombat, startSiteAttack, resetCombat,
+  } = useCombatAnimation(state, dispatch, clearCombatSelections)
   const [foundingSelection, setFoundingSelection] = useState<{
     unitId: string
     kind: FoundingKind
@@ -346,8 +324,7 @@ function GameApp({
   )
   const canPreviewMapInfo =
     !activeProductionUnitType &&
-    !activeCombat &&
-    !activeSiteAttack &&
+    !combatActive &&
     !cityInfoSite &&
     !state.selectedUnitId &&
     !inspectedTile
@@ -426,8 +403,7 @@ function GameApp({
     Boolean(selectedUnit) &&
     state.phase === 'playing' &&
     state.activeFactionId === state.humanFactionId &&
-    !activeCombat &&
-    !activeSiteAttack &&
+    !combatActive &&
     !activeProductionUnitType &&
     reachablePositions.length > 0
   const isMoveMode =
@@ -457,8 +433,7 @@ function GameApp({
     Boolean(selectedUnit) &&
     state.phase === 'playing' &&
     state.activeFactionId === state.humanFactionId &&
-    !activeCombat &&
-    !activeSiteAttack &&
+    !combatActive &&
     !activeProductionUnitType &&
     attackableUnits.length + attackableSites.length > 0
   const isAttackMode =
@@ -544,76 +519,10 @@ function GameApp({
     return () => window.cancelAnimationFrame(frame)
   }, [centerMapOn, mapScrollElement, playerCapitalPosition, state.tiles])
 
-  const startCombat = useCallback(
-    (attackerId: string, defenderId: string) => {
-      const attacker = state.units.find((unit) => unit.id === attackerId)
-      const defender = state.units.find((unit) => unit.id === defenderId)
-
-      if (!attacker || !defender) {
-        return
-      }
-
-      const result = resolveCombat(state, attacker, defender)
-      setCombatPhase('attack')
-      setSiteAttackAnnouncement(undefined)
-      setActiveMoveUnitId(undefined)
-      setActiveAttackUnitId(undefined)
-      setProductionUnitType(undefined)
-      setActiveSiteTab(undefined)
-      setDevelopmentFootprintIndex(0)
-      setActiveCombat({
-        attackerId: attacker.id,
-        defenderId: defender.id,
-        attackerPosition: { ...attacker.position },
-        defenderPosition: { ...defender.position },
-        damageToAttacker: attacker.hp - result.attackerHp,
-        damageToDefender: defender.hp - result.defenderHp,
-        attackerDefeated: result.attackerHp === 0,
-        defenderDefeated: result.defenderHp === 0,
-      })
-    },
-    [state],
-  )
-
-  const startSiteAttack = useCallback(
-    (
-      attackerId: string,
-      siteId: string,
-      sitePosition: GameState['sites'][number]['position'],
-    ) => {
-      const attacker = state.units.find((unit) => unit.id === attackerId)
-      const site = state.sites.find((candidate) => candidate.id === siteId)
-      if (!attacker || !site) return false
-
-      const beforeHp = site.hp ?? getSiteMaxHp(site) ?? 0
-      const result = resolveSiteCombat(state, attacker, site)
-      const damage = beforeHp - result.siteHp
-      const captured = result.siteHp === 0
-      setCombatPhase('attack')
-      setActiveMoveUnitId(undefined)
-      setActiveAttackUnitId(undefined)
-      setProductionUnitType(undefined)
-      setActiveSiteTab(undefined)
-      setDevelopmentFootprintIndex(0)
-      setSiteAttackAnnouncement(undefined)
-      setActiveSiteAttack({
-        attackerId,
-        attackerPosition: { ...attacker.position },
-        siteId,
-        sitePosition: { ...sitePosition },
-        damage,
-        captured,
-      })
-      return true
-    },
-    [state],
-  )
-
   const aiLocalization = useMemo(
     () => ({ t, unitLabel, siteLabel, unitName, siteName }),
     [siteLabel, siteName, t, unitLabel, unitName],
   )
-  const combatActive = Boolean(activeCombat || activeSiteAttack)
   const playerCanAct = state.phase === 'playing' &&
     state.activeFactionId === state.humanFactionId && !combatActive
   const canWait = playerCanAct && selectedUnit?.factionId === state.humanFactionId &&
@@ -685,13 +594,11 @@ function GameApp({
   const canSave =
     state.phase === 'playing' &&
     state.activeFactionId === state.humanFactionId &&
-    !activeCombat &&
-    !activeSiteAttack
+    !combatActive
   const canLoad =
     saveSlot.ok &&
     saveSlot.value.gameState.gameMode === state.gameMode &&
-    !activeCombat &&
-    !activeSiteAttack &&
+    !combatActive &&
     (state.phase !== 'playing' || state.activeFactionId === state.humanFactionId)
   const canDelete =
     saveSlot.ok ||
@@ -729,8 +636,7 @@ function GameApp({
       return
     }
 
-    setActiveCombat(undefined)
-    setCombatPhase('attack')
+    resetCombat()
     setActiveMoveUnitId(undefined)
     setProductionUnitType(undefined)
     setActiveSiteTab(undefined)
@@ -771,68 +677,9 @@ function GameApp({
   }
 
   useEffect(() => {
-    if (!activeCombat) {
-      return
-    }
-
-    const timings = getCombatTimings(state.units, activeCombat.attackerId)
-    const timers: number[] = []
-
-    timers.push(
-      window.setTimeout(() => setCombatPhase('hit'), timings.hit),
-    )
-
-    timers.push(
-      window.setTimeout(() => {
-        dispatch({
-          type: 'unitAttacked',
-          attackerId: activeCombat.attackerId,
-          defenderId: activeCombat.defenderId,
-        })
-        setActiveCombat(undefined)
-      }, timings.complete),
-    )
-
-    return () => timers.forEach(window.clearTimeout)
-  }, [activeCombat, state.units])
-
-  useEffect(() => {
-    if (!activeSiteAttack) return
-
-    const site = state.sites.find(
-      (candidate) => candidate.id === activeSiteAttack.siteId,
-    )
-    const timings = getCombatTimings(state.units, activeSiteAttack.attackerId)
-    const timers = [
-      window.setTimeout(() => {
-        setCombatPhase('hit')
-        if (site) {
-          setSiteAttackAnnouncement(
-            t(activeSiteAttack.captured ? 'siteCaptured' : 'siteDamage', {
-              site: siteName(site),
-              damage: activeSiteAttack.damage,
-            }),
-          )
-        }
-      }, timings.hit),
-      window.setTimeout(() => {
-        dispatch({
-          type: 'siteAttacked',
-          attackerId: activeSiteAttack.attackerId,
-          siteId: activeSiteAttack.siteId,
-        })
-        setActiveSiteAttack(undefined)
-      }, timings.complete),
-    ]
-
-    return () => timers.forEach(window.clearTimeout)
-  }, [activeSiteAttack, siteName, state.sites, state.units, t])
-
-  useEffect(() => {
     if (
       state.phase !== 'playing' ||
-      activeCombat ||
-      activeSiteAttack ||
+      combatActive ||
       firstTurnGuideOpen ||
       restartConfirmationOpen
     ) {
@@ -923,8 +770,7 @@ function GameApp({
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [
-    activeCombat,
-    activeSiteAttack,
+    combatActive,
     activeProductionUnitType,
     activeSiteTab,
     foundingKind,
@@ -953,7 +799,7 @@ function GameApp({
     const isDirectPointerAction =
       activationSource === 'touch' || activationSource === 'pen'
 
-    if (activeCombat || activeSiteAttack) {
+    if (combatActive) {
       return
     }
 
@@ -1107,8 +953,7 @@ function GameApp({
     setProductionUnitType(undefined)
     setProductionFeedback(undefined)
   }, [
-    activeCombat,
-    activeSiteAttack,
+    combatActive,
     activeProductionUnitType,
     attackTarget,
     clearPreview,
@@ -1169,9 +1014,7 @@ function GameApp({
     )
 
   const restartGame = (seed: string) => {
-    setActiveCombat(undefined)
-    setActiveSiteAttack(undefined)
-    setCombatPhase('attack')
+    resetCombat()
     setActiveMoveUnitId(undefined)
     setProductionUnitType(undefined)
     setActiveSiteTab(undefined)
@@ -1647,8 +1490,7 @@ function GameApp({
                       state.phase === 'playing' &&
                       state.activeFactionId === state.humanFactionId &&
                       sidebarContent.unit.factionId === state.humanFactionId &&
-                      !activeCombat &&
-                      !activeSiteAttack
+                      !combatActive
                     }
                     onMoveModeChange={(active) => {
                       clearPreview()

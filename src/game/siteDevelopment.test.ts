@@ -231,6 +231,7 @@ describe('site development', () => {
     expect(canDevelopSite(allowed, 'site-1')).toEqual({
       ok: false,
       reason: 'insufficientUpkeepReserve',
+      reserve: 6,
     })
 
     const affordable = {

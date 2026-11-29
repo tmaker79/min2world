@@ -953,18 +953,28 @@ export function getAiUnitCap(state: GameState, factionId: FactionId) {
   )
 }
 
-function getAvailableProductionSites(state: GameState, factionId: FactionId) {
+type ProductionSite = { site: Site; positions: Position[] }
+
+function getAvailableProductionSites(state: GameState, factionId: FactionId): ProductionSite[] {
   return state.sites
-    .filter(
-      (site) =>
-        site.ownerId === factionId &&
-        site.lastProducedTurn !== state.turn &&
-        getDeployablePositions(state, site).length > 0,
-    )
+    .filter((site) => site.ownerId === factionId && site.lastProducedTurn !== state.turn)
     .sort(compareIds)
+    .map((site) => ({ site, positions: getDeployablePositions(state, site) }))
+    .filter(({ positions }) => positions.length > 0)
 }
 
-function chooseBuilderProduction(state: GameState, factionId: FactionId) {
+function* civilianProductionOrigins(sites: ProductionSite[], factionId: FactionId, type: 'builder' | 'settler') {
+  for (const { site, positions } of sites) {
+    if (site.kind === 'city') {
+      const origins = positions.map((position, index) =>
+        civilianAt(factionId, type, position, `${type}-origin-${index}`),
+      )
+      yield { city: site, origins }
+    }
+  }
+}
+
+function chooseBuilderProduction(state: GameState, factionId: FactionId, sites: ProductionSite[]) {
   const livingBuilders = state.units.filter(
     (unit) => unit.factionId === factionId && unit.type === 'builder',
   )
@@ -975,12 +985,7 @@ function chooseBuilderProduction(state: GameState, factionId: FactionId) {
     return undefined
   }
 
-  for (const city of getAvailableProductionSites(state, factionId).filter(
-    (site) => site.kind === 'city',
-  )) {
-    const origins = getDeployablePositions(state, city).map((position, index) =>
-      civilianAt(factionId, 'builder', position, `builder-origin-${index}`),
-    )
+  for (const { city, origins } of civilianProductionOrigins(sites, factionId, 'builder')) {
     const candidate = chooseConstructionCandidate(state, factionId, origins)
     if (!candidate) continue
     const productionCost = getUnitProductionCost(
@@ -1009,7 +1014,7 @@ function chooseBuilderProduction(state: GameState, factionId: FactionId) {
   return undefined
 }
 
-function chooseSettlerProduction(state: GameState, factionId: FactionId) {
+function chooseSettlerProduction(state: GameState, factionId: FactionId, sites: ProductionSite[]) {
   if (
     state.units.some(
       (unit) => unit.factionId === factionId && unit.type === 'settler',
@@ -1017,12 +1022,7 @@ function chooseSettlerProduction(state: GameState, factionId: FactionId) {
   ) {
     return undefined
   }
-  for (const city of getAvailableProductionSites(state, factionId).filter(
-    (site) => site.kind === 'city',
-  )) {
-    const origins = getDeployablePositions(state, city).map((position, index) =>
-      civilianAt(factionId, 'settler', position, `settler-origin-${index}`),
-    )
+  for (const { city, origins } of civilianProductionOrigins(sites, factionId, 'settler')) {
     const candidate = chooseSettlementCandidate(state, factionId, origins)
     if (!candidate) continue
     const cost = getUnitProductionCost(state, factionId, 'settler', city)
@@ -1043,13 +1043,13 @@ function chooseSettlerProduction(state: GameState, factionId: FactionId) {
   return undefined
 }
 
-function chooseMilitaryProduction(state: GameState, factionId: FactionId) {
+function chooseMilitaryProduction(state: GameState, factionId: FactionId, productionSites: ProductionSite[]) {
   const unitCount = state.units.filter(
     (unit) => unit.factionId === factionId && isMilitaryUnitType(unit.type),
   ).length
   const unitCap = getAiUnitCap(state, factionId)
   if (unitCap !== undefined && unitCount >= unitCap) return undefined
-  const sites = getAvailableProductionSites(state, factionId).filter((site) =>
+  const sites = productionSites.filter(({ site }) =>
     getProducibleUnitTypes(site).some(isMilitaryUnitType),
   )
   const counts = new Map<MilitaryUnitType, number>(
@@ -1058,7 +1058,7 @@ function chooseMilitaryProduction(state: GameState, factionId: FactionId) {
       state.units.filter((unit) => unit.factionId === factionId && unit.type === type).length,
     ]),
   )
-  for (const site of sites) {
+  for (const { site, positions } of sites) {
     const unitType = getProducibleUnitTypes(site)
       .filter(isMilitaryUnitType)
       .filter(
@@ -1083,7 +1083,7 @@ function chooseMilitaryProduction(state: GameState, factionId: FactionId) {
         type: 'unitProduced' as const,
         siteId: site.id,
         unitType,
-        destination: getDeployablePositions(state, site)[0],
+        destination: positions[0],
       }
     }
   }
@@ -1306,11 +1306,12 @@ export function chooseAiDecision(
       ? undefined
       : chooseInvestment(state, factionId)
     if (investment) return { action: investment, reason: 'investment' }
+    const sites = getAvailableProductionSites(state, factionId)
     const production = state.gameMode === 'quick'
-      ? chooseMilitaryProduction(state, factionId)
-      : chooseBuilderProduction(state, factionId) ??
-        chooseSettlerProduction(state, factionId) ??
-        chooseMilitaryProduction(state, factionId)
+      ? chooseMilitaryProduction(state, factionId, sites)
+      : chooseBuilderProduction(state, factionId, sites) ??
+        chooseSettlerProduction(state, factionId, sites) ??
+        chooseMilitaryProduction(state, factionId, sites)
     if (production) return { action: production, reason: 'production' }
     return { action: { type: 'turnEnded' }, reason: 'endTurn' }
   }

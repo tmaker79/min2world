@@ -31,7 +31,8 @@ export type SiteDevelopmentFailure =
 
 export type SiteDevelopmentCheck =
   | { ok: true; cost: number; footprint: Position[] }
-  | { ok: false; reason: SiteDevelopmentFailure }
+  | { ok: false; reason: Exclude<SiteDevelopmentFailure, 'insufficientUpkeepReserve'> }
+  | { ok: false; reason: 'insufficientUpkeepReserve'; reserve: number }
 
 type DevelopmentTarget = {
   cost: number
@@ -178,6 +179,9 @@ export function canDevelopSite(
     incomeDelta: getSiteIncome(projectedSite) - getSiteIncome(site),
   })
   if (!spending.ok) {
+    if (spending.reason === 'insufficientUpkeepReserve') {
+      return { ok: false, reason: spending.reason, reserve: spending.reserve }
+    }
     return { ok: false, reason: spending.reason }
   }
 

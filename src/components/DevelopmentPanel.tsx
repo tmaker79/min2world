@@ -1,5 +1,6 @@
 import {
   canDevelopSite,
+  type SiteDevelopmentCheck,
   getSiteDevelopmentCost,
   getSiteDevelopmentTarget,
 } from '../game/siteDevelopment'
@@ -9,10 +10,7 @@ import {
   SITE_TYPE_LABELS,
 } from '../game/rules'
 import type { GameState, Position, Site } from '../game/types'
-import {
-  formatUpkeepReserveMessage,
-  getProjectedUpkeepReserve,
-} from '../game/upkeep'
+import { formatUpkeepReserveMessage } from '../game/upkeep'
 
 type DevelopmentPanelProps = {
   state: GameState
@@ -21,6 +19,21 @@ type DevelopmentPanelProps = {
   selectedFootprintIndex: number
   onFootprintSelected: (index: number) => void
   onDevelop: () => void
+}
+
+function developmentBlockedReason(state: GameState, site: Site, check: SiteDevelopmentCheck) {
+  if (site.ownerId !== state.humanFactionId) return '비소유 거점은 발전 정보를 열람만 할 수 있습니다.'
+  if (state.phase !== 'playing') return '게임이 종료되어 발전할 수 없습니다.'
+  if (check.ok) return undefined
+  switch (check.reason) {
+    case 'inactiveFaction': return '현재 플레이어의 활성 턴이 아닙니다.'
+    case 'maxLevel': return '최고 단계에 도달했습니다.'
+    case 'alreadyDeveloped': return '이번 턴에는 이미 발전을 완료했습니다.'
+    case 'insufficientResources': return '발전에 필요한 자원이 부족합니다.'
+    case 'insufficientUpkeepReserve': return formatUpkeepReserveMessage(check.reserve)
+    case 'invalidFootprint': return '발전에 필요한 공간 또는 유효한 footprint가 없습니다.'
+    default: return '현재 이 거점을 발전할 수 없습니다.'
+  }
 }
 
 function developmentEffect(site: Site, targetKind?: Site['kind']) {
@@ -54,36 +67,7 @@ export function DevelopmentPanel({
   const nextSite = target
     ? { ...site, kind: target.kind, level: target.level }
     : undefined
-  const projectedReserve = getProjectedUpkeepReserve(
-    state,
-    state.humanFactionId,
-    {
-      incomeDelta: nextSite
-        ? getSiteIncome(nextSite) - getSiteIncome(site)
-        : 0,
-    },
-  )
-  let blockedReason: string | undefined
-
-  if (!owned) blockedReason = '비소유 거점은 발전 정보를 열람만 할 수 있습니다.'
-  else if (state.phase !== 'playing') blockedReason = '게임이 종료되어 발전할 수 없습니다.'
-  else if (state.activeFactionId !== state.humanFactionId) {
-    blockedReason = '현재 플레이어의 활성 턴이 아닙니다.'
-  } else if (!target) blockedReason = '최고 단계에 도달했습니다.'
-  else if (site.lastDevelopedTurn === state.turn) {
-    blockedReason = '이번 턴에는 이미 발전을 완료했습니다.'
-  } else if (requiresFootprint && footprints.length === 0) {
-    blockedReason = '발전에 필요한 공간 또는 유효한 footprint가 없습니다.'
-  } else if ((state.resources[state.humanFactionId] ?? 0) < (cost ?? 0)) {
-    blockedReason = '발전에 필요한 자원이 부족합니다.'
-  } else if (!check.ok) {
-    blockedReason =
-      check.reason === 'invalidFootprint'
-        ? '발전에 필요한 공간 또는 유효한 footprint가 없습니다.'
-        : check.reason === 'insufficientUpkeepReserve'
-          ? formatUpkeepReserveMessage(projectedReserve)
-        : '현재 이 거점을 발전할 수 없습니다.'
-  }
+  const blockedReason = developmentBlockedReason(state, site, check)
 
   return (
     <section
@@ -131,7 +115,7 @@ export function DevelopmentPanel({
         </div>
       </dl>
 
-      {owned && target && requiresFootprint && footprints.length > 0 && (
+      {owned && target && requiresFootprint && (
         <div className="development-card__directions" aria-label="발전 방향">
           {footprints.map((_, index) => (
             <button
