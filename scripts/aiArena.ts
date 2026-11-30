@@ -1,17 +1,19 @@
 import { BOARD_SIZE_PRESETS } from '../src/game/hex'
 import { createInitialGameState } from '../src/game/initialState'
 import { gameReducer } from '../src/game/reducer'
-import type { Policy } from '../src/game/tacticalSearch'
+import { decideCommands, type Policy } from '../src/game/tacticalSearch'
 import { planCommands } from '../src/game/tacticalPlanner'
 import { learnedEvaluation, materialEvaluation, positionFeatures, type Evaluator, type ValueModel } from '../src/game/tacticalEvaluation'
 import previousModel from '../src/game/quickAiModel.json'
+import incumbentModel from '../src/game/quickAiPairedModel.json'
 import type { AiDecision } from '../src/game/ai'
 import type { GameState } from '../src/game/types'
 
-type Player = Policy | 'previous' | 'candidate'
+type Player = Policy | 'previous' | 'incumbent' | 'candidate'
 type Players = [Player, Player]
 type Observer = (state: GameState, decisions: AiDecision[], step: number) => void
 const previous = learnedEvaluation(previousModel)
+const incumbent = learnedEvaluation(incumbentModel)
 
 function opening(seed: string) {
   return createInitialGameState(seed, {
@@ -32,6 +34,8 @@ function choose(state: GameState, player: Player, random?: () => number, candida
   if (player === 'baseline') return planCommands(state)
   if (player === 'search') return planCommands(state, materialEvaluation, random)
   if (player === 'previous') return planCommands(state, previous, random)
+  if (player === 'incumbent') return planCommands(state, incumbent, random)
+  if (player === 'learned') return decideCommands(state, player, random)
   if (!candidate) throw new Error('Missing candidate checkpoint')
   return planCommands(state, candidate, random)
 }
@@ -72,9 +76,10 @@ export function match(seed: string, players: Players, training = false, gameInde
   const record: Observer = (state, decisions) => {
     if (decisions.some(({ action }) => action.type === 'turnEnded')) positions.push(positionFeatures(state, 'f1'))
   }
-  const result = play(opening(seed), players, training ? record : undefined,
+  const initial = opening(seed)
+  const result = play(initial, players, training ? record : undefined,
     training ? seededRandom(seed, gameIndex) : undefined, model && learnedEvaluation(model))
-  return { seed, players, positions, ...result }
+  return { seed, players, firstFaction: initial.activeFactionId, positions, ...result }
 }
 
 type Scene = { root: GameState; step: number; search: AiDecision[]; previous: AiDecision[] }

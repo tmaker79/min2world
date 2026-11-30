@@ -1,6 +1,6 @@
 import { planCommands } from './tacticalPlanner'
 import { learnedEvaluation, materialEvaluation } from './tacticalEvaluation'
-import model from './quickAiPairedModel.json'
+import model from './quickAiBalancedModel.json'
 import type { GameState } from './types'
 
 export { tacticalCommands } from './tacticalPlanner'

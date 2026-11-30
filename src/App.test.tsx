@@ -1578,6 +1578,7 @@ describe('Milestone 07 UI', () => {
     const [first, spent, last] = initial.units.filter((unit) => unit.factionId === 'f1')
     const state = {
       ...initial,
+      activeFactionId: initial.humanFactionId,
       units: [first, { ...spent, hasActed: true, movementRemaining: 0 }, last],
       tiles: initial.tiles.map((tile) => ({ ...tile, terrain: 'plain' as const })),
     }
@@ -2406,8 +2407,9 @@ describe('Milestone 07 UI', () => {
     vi.useFakeTimers()
     try {
       const game = createInitialGameState('return-to-player', { gameMode, boardSize: BOARD_SIZE_PRESETS.tiny })
+      const units = game.units.filter((unit) => unit.factionId === game.humanFactionId)
       const { container } = renderApp({
-        ...game, units: game.units.filter((unit) => unit.factionId === game.humanFactionId),
+        ...game, activeFactionId: game.humanFactionId, units,
         resources: { ...game.resources, f2: 0 },
       })
       fireEvent.click(screen.getByRole('button', { name: '턴 종료' }))
@@ -2418,7 +2420,7 @@ describe('Milestone 07 UI', () => {
       const panel = () => container.querySelector('.turn-summary__panel')
       expect(tile).toHaveFocus()
       const figures = panel()!.textContent
-      expect(figures).toContain('행동 가능 부대 5개')
+      expect(figures).toContain(`행동 가능 부대 ${units.length}개`)
       fireEvent.pointerDown(tile)
       act(() => vi.advanceTimersByTime(5999))
       expect(panel()).toBeVisible()
@@ -2427,7 +2429,7 @@ describe('Milestone 07 UI', () => {
       const next = screen.getByRole('button', { name: /다음 부대 선택/ })
       fireEvent.click(next)
       fireEvent.click(screen.getByRole('button', { name: '대기' }))
-      expect(next).toHaveTextContent('4')
+      expect(next).toHaveTextContent(String(units.length - 1))
       fireEvent.click(toggle)
       expect(panel()!.textContent).toBe(figures)
       act(() => vi.advanceTimersByTime(6000))

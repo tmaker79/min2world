@@ -7,7 +7,7 @@ type Params = Record<string, string | number>
 
 const ko = {
   watchAi: 'AI 대전 관전', newMatch: '새 경기', playQuick: '빠른 대전',
-  learnedAi: '2차 학습형', searchAi: '탐색형', pauseMatch: '일시정지', resumeMatch: '계속 보기',
+  learnedAi: '3차 학습형', searchAi: '탐색형', pauseMatch: '일시정지', resumeMatch: '계속 보기',
   spectatorTurn: '{faction} 차례', spectatorWinner: '{faction} 승리', spectatorDraw: '무승부',
   spectatorForces: '부대 {units} · 수도 HP {hp}',
   moveStopped: '적 통제 구역 · 이동 정지', moveStoppedCanAttack: '적 통제 구역 · 이동 정지 · 공격 가능',
@@ -59,7 +59,7 @@ type TranslationTable = Record<TranslationKey, string>
 
 const en: TranslationTable = {
   watchAi: 'Watch AI battle', newMatch: 'New match', playQuick: 'Play quick match',
-  learnedAi: 'Trained AI v2', searchAi: 'Search AI', pauseMatch: 'Pause', resumeMatch: 'Resume',
+  learnedAi: 'Trained AI v3', searchAi: 'Search AI', pauseMatch: 'Pause', resumeMatch: 'Resume',
   spectatorTurn: '{faction} to act', spectatorWinner: '{faction} wins', spectatorDraw: 'Draw',
   spectatorForces: '{units} units · Capital HP {hp}',
   moveStopped: 'Enemy zone of control · Movement stopped', moveStoppedCanAttack: 'Enemy zone of control · Movement stopped · Can attack',

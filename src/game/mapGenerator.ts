@@ -48,8 +48,7 @@ import type {
 export const DEFAULT_MAP_SEED = 'min2world'
 export const DEFAULT_MAP_TYPE: MapType = 'balanced'
 
-const STARTING_RESOURCES = 20
-const QUICK_HUMAN_STARTING_RESOURCES = 30
+export const STARTING_RESOURCES = 20
 const MAX_GENERATION_ATTEMPTS = 128
 const STANDARD_CAPITAL_DISTANCE = 18
 const STANDARD_CAPITAL_DISTANCE_REFERENCE_COLUMNS = 42
@@ -67,13 +66,6 @@ export const STARTING_UNIT_TYPES: readonly UnitType[] = [
   'builder',
 ]
 export const QUICK_STARTING_UNIT_TYPES: readonly UnitType[] = [
-  'infantry',
-  'infantry',
-  'cavalry',
-  'archer',
-  'spearman',
-]
-export const QUICK_OPPONENT_STARTING_UNIT_TYPES: readonly UnitType[] = [
   'infantry',
   'archer',
   'spearman',
@@ -705,12 +697,8 @@ export function validateGeneratedMap(state: GameState): string[] {
   }
 
   const unitPositionKeys = state.units.map((unit) => positionKey(unit.position))
+  const startingUnitTypes = getStartingUnitTypes(state.gameMode)
   const startingUnitsAreValid = factionIds.every((factionId) => {
-    const startingUnitTypes = getStartingUnitTypes(
-      state.gameMode,
-      factionId,
-      state.humanFactionId,
-    )
     const units = state.units.filter((unit) => unit.factionId === factionId)
     return (
       units.length === startingUnitTypes.length &&
@@ -879,7 +867,6 @@ function createUnits(
   factionCount: FactionCount,
   reservedKeys: ReadonlySet<string>,
   gameMode: GameMode,
-  humanFactionId: FactionId,
 ): Unit[] {
   const passable = getPassableKeys(tiles)
   const names: Partial<Record<FactionId, readonly string[]>> = {
@@ -889,22 +876,14 @@ function createUnits(
     f4: ['보랏빛 보병대', '까마귀 보병대', '황혼 기병대', '자색 개척자', '자색 건설자'],
   }
   const quickNames: Partial<Record<FactionId, readonly string[]>> = {
-    f1: ['청룡 보병대', '백호 보병대', '바람 기병대', '청색 궁병대', '청색 창병대'],
-    f2: ['적월 보병대', '철창 보병대', '흑염 기병대', '적색 궁병대', '적색 창병대'],
-    f3: ['금빛 보병대', '사자 보병대', '태양 기병대', '황금 궁병대', '황금 창병대'],
-    f4: ['보랏빛 보병대', '까마귀 보병대', '황혼 기병대', '자색 궁병대', '자색 창병대'],
+    f1: ['청룡 보병대', '청색 궁병대', '청색 창병대'],
+    f2: ['적월 보병대', '적색 궁병대', '적색 창병대'],
+    f3: ['금빛 보병대', '황금 궁병대', '황금 창병대'],
+    f4: ['보랏빛 보병대', '자색 궁병대', '자색 창병대'],
   }
+  const unitNames = gameMode === 'quick' ? quickNames : names
+  const startingUnitTypes = getStartingUnitTypes(gameMode)
   return getFactionIds(factionCount).flatMap((factionId) => {
-    const startingUnitTypes = getStartingUnitTypes(
-      gameMode,
-      factionId,
-      humanFactionId,
-    )
-    const usesQuickUnits = gameMode === 'quick'
-    const quickNameIndices =
-      startingUnitTypes === QUICK_OPPONENT_STARTING_UNIT_TYPES
-        ? [0, 3, 4]
-        : undefined
     const cityKeys = new Set(
       cityFootprints[factionId].map(positionKey),
     )
@@ -927,11 +906,7 @@ function createUnits(
     if (positions.length !== startingUnitTypes.length) return []
     return startingUnitTypes.map((type, index) => ({
       id: `${factionId}-${type}-${index + 1}`,
-      name:
-        (usesQuickUnits
-          ? quickNames[factionId]?.[quickNameIndices?.[index] ?? index]
-          : names[factionId]?.[index]) ??
-        `${factionId} 부대 ${index + 1}`,
+      name: unitNames[factionId]?.[index] ?? `${factionId} 부대 ${index + 1}`,
       factionId,
       type,
       position: { ...positions[index] },
@@ -1009,25 +984,8 @@ export type MapGenerationOptions = {
   gameMode?: GameMode
 }
 
-function getStartingUnitTypes(
-  gameMode: GameMode,
-  factionId: FactionId,
-  humanFactionId: FactionId,
-): readonly UnitType[] {
-  if (gameMode !== 'quick') return STARTING_UNIT_TYPES
-  return factionId === humanFactionId
-    ? QUICK_STARTING_UNIT_TYPES
-    : QUICK_OPPONENT_STARTING_UNIT_TYPES
-}
-
-export function getStartingResources(
-  gameMode: GameMode,
-  factionId: FactionId,
-  humanFactionId: FactionId,
-): number {
-  return gameMode === 'quick' && factionId === humanFactionId
-    ? QUICK_HUMAN_STARTING_RESOURCES
-    : STARTING_RESOURCES
+export function getStartingUnitTypes(gameMode: GameMode): readonly UnitType[] {
+  return gameMode === 'quick' ? QUICK_STARTING_UNIT_TYPES : STARTING_UNIT_TYPES
 }
 
 function toLegacyTwoFactionState(state: GameState): GameState {
@@ -1184,6 +1142,9 @@ function buildCandidate(
     tile.siteId = siteIdsByPosition.get(positionKey(tile.position))
   }
 
+  const factions = getFactionIds(factionCount)
+  const first = gameMode === 'quick' ? hashSeed(`initiative:${seed}`) % factions.length : 0
+  const factionOrder = [...factions.slice(first), ...factions.slice(0, first)]
   const state: GameState = {
     schemaVersion: GAME_SCHEMA_VERSION,
     gameMode,
@@ -1194,15 +1155,15 @@ function buildCandidate(
     factionCount,
     humanFactionId,
     difficulty,
-    factionOrder: getFactionIds(factionCount),
+    factionOrder,
     turn: 1,
     phase: 'playing',
-    activeFactionId: getFactionIds(factionCount)[0],
+    activeFactionId: factionOrder[0],
     resources: {
-      f1: factionCount >= 1 ? getStartingResources(gameMode, 'f1', humanFactionId) : 0,
-      f2: factionCount >= 2 ? getStartingResources(gameMode, 'f2', humanFactionId) : 0,
-      f3: factionCount >= 3 ? getStartingResources(gameMode, 'f3', humanFactionId) : 0,
-      f4: factionCount >= 4 ? getStartingResources(gameMode, 'f4', humanFactionId) : 0,
+      f1: STARTING_RESOURCES,
+      f2: STARTING_RESOURCES,
+      f3: factionCount >= 3 ? STARTING_RESOURCES : 0,
+      f4: factionCount >= 4 ? STARTING_RESOURCES : 0,
       player: 0,
       enemy: 0,
     },
@@ -1214,7 +1175,6 @@ function buildCandidate(
       factionCount,
       placementExcludedKeys,
       gameMode,
-      humanFactionId,
     ),
     sites,
   }

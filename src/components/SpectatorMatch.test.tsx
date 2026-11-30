@@ -7,7 +7,7 @@ import { SpectatorMatch } from './SpectatorMatch'
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
-it('alternates both AI seats, ignores replies during pause, and stops at a draw', () => {
+it.each(['watch-0', 'watch-1'])('alternates both AI seats, handles pause, and stops at a draw on %s', (seed) => {
   vi.useFakeTimers()
   class FakeWorker {
     postMessage = vi.fn<(request: SearchRequest) => void>()
@@ -16,7 +16,7 @@ it('alternates both AI seats, ignores replies during pause, and stops at a draw'
   }
   const worker = new FakeWorker()
   vi.stubGlobal('Worker', class { constructor() { return worker } })
-  const initial = createInitialGameState('watch-test', {
+  const initial = createInitialGameState(seed, {
     gameMode: 'quick', boardSize: BOARD_SIZE_PRESETS.tiny, humanFactionId: 'f1', difficulty: 'normal',
   })
   render(<SpectatorMatch initial={{ ...initial, turn: 100 }} />)
@@ -26,13 +26,14 @@ it('alternates both AI seats, ignores replies during pause, and stops at a draw'
     vi.advanceTimersByTime(500)
   })
 
-  expect(latest()).toMatchObject({ policy: 'learned', state: { activeFactionId: 'f1' } })
+  const [first, second] = initial.factionOrder
+  expect(latest()).toMatchObject({ policy: first === 'f1' ? 'learned' : 'search', state: { activeFactionId: first } })
   fireEvent.click(screen.getByRole('button', { name: '일시정지' }))
   endTurn()
   expect(worker.postMessage).toHaveBeenCalledTimes(1)
   fireEvent.click(screen.getByRole('button', { name: '계속 보기' }))
   endTurn()
-  expect(latest()).toMatchObject({ policy: 'search', state: { activeFactionId: 'f2' } })
+  expect(latest()).toMatchObject({ policy: second === 'f1' ? 'learned' : 'search', state: { activeFactionId: second } })
   endTurn()
   expect(screen.getByText('턴 100 · 무승부')).toBeVisible()
   expect(worker.postMessage).toHaveBeenCalledTimes(3)

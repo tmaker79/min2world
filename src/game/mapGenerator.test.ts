@@ -4,8 +4,6 @@ import {
   createRandomMapSeed,
   generateGameState,
   normalizeMapSeed,
-  QUICK_OPPONENT_STARTING_UNIT_TYPES,
-  QUICK_STARTING_UNIT_TYPES,
   validateGeneratedMap,
 } from './mapGenerator'
 import { getSiteMaxHp, isFortifiedSiteKind } from './rules'
@@ -32,32 +30,23 @@ function getDisplayPositionKey(
 }
 
 describe('procedural map generation', () => {
-  it('creates a valid quick match with a larger human starting force and resource reserve', () => {
-    const state = generateGameState('quick-generation', {
-      boardSize: BOARD_SIZE_PRESETS.tiny,
-      factionCount: 2,
-      humanFactionId: 'f1',
-      mapType: 'balanced',
-      difficulty: 'normal',
-      gameMode: 'quick',
-    })
-
-    expect(state.gameMode).toBe('quick')
-    expect(validateGeneratedMap(state)).toEqual([])
-    expect(
-      state.units
-        .filter((unit) => unit.factionId === 'f1')
-        .map((unit) => unit.type),
-    ).toEqual(QUICK_STARTING_UNIT_TYPES)
-    expect(
-      state.units
-        .filter((unit) => unit.factionId === 'f2')
-        .map((unit) => unit.type),
-    ).toEqual(QUICK_OPPONENT_STARTING_UNIT_TYPES)
-    expect(state.resources.f1).toBe(30)
-    expect(state.resources.f2).toBe(20)
-    expect(state.units.some((unit) => unit.type === 'settler')).toBe(false)
-    expect(state.units.some((unit) => unit.type === 'builder')).toBe(false)
+  it('gives both quick factions the same opening and seeds initiative independently of the human seat', () => {
+    const starters = new Set()
+    for (const seed of ['quick-opening-0', 'quick-opening-1']) {
+      const options = { boardSize: BOARD_SIZE_PRESETS.tiny, gameMode: 'quick' as const }
+      const state = generateGameState(seed, { ...options, humanFactionId: 'f1' })
+      expect(validateGeneratedMap(state)).toEqual([])
+      for (const id of state.factionOrder) {
+        expect(state.resources[id]).toBe(20)
+        expect(state.units.filter(unit => unit.factionId === id).map(unit => unit.type))
+          .toEqual(['infantry', 'archer', 'spearman'])
+      }
+      expect(state.activeFactionId).toBe(state.factionOrder[0])
+      expect(generateGameState(seed, { ...options, humanFactionId: 'f2' }))
+        .toEqual({ ...state, humanFactionId: 'f2' })
+      starters.add(state.activeFactionId)
+    }
+    expect(starters).toEqual(new Set(['f1', 'f2']))
   })
 
   it('reproduces an identical state from the same seed', () => {

@@ -34,10 +34,8 @@ import { createInitialGameState } from './game/initialState'
 import {
   createRandomMapSeed,
   normalizeMapSeed,
-  getStartingResources,
-  QUICK_OPPONENT_STARTING_UNIT_TYPES,
-  QUICK_STARTING_UNIT_TYPES,
-  STARTING_UNIT_TYPES,
+  getStartingUnitTypes,
+  STARTING_RESOURCES,
 } from './game/mapGenerator'
 import { createGameSession, gameSessionReducer } from './game/turnSummary'
 import { getSiteDevelopmentFootprints } from './game/siteDevelopment'
@@ -586,6 +584,7 @@ function GameApp({
 
   const aiAnnouncement = useAiTurn({
     state,
+    paused: firstTurnGuideOpen,
     combatActive,
     dispatch,
     startCombat,
@@ -991,16 +990,10 @@ function GameApp({
     setInspectedTileKey(undefined)
   }, [activeProductionUnitType, attackTarget, clearPreview, getAttackTarget, isAttackMode, playerCanAct, reachableKeys, selectedUnit])
 
-  const startingUnitCount =
-    state.gameMode === 'quick'
-      ? QUICK_STARTING_UNIT_TYPES.length +
-        (state.factionCount - 1) * QUICK_OPPONENT_STARTING_UNIT_TYPES.length
-      : state.factionCount * STARTING_UNIT_TYPES.length
+  const startingUnitCount = state.factionCount * getStartingUnitTypes(state.gameMode).length
   const hasProgress =
     state.turn > 1 ||
-    state.factionOrder.some((id) =>
-      state.resources[id] !== getStartingResources(state.gameMode, id, state.humanFactionId),
-    ) ||
+    state.factionOrder.some((id) => state.resources[id] !== STARTING_RESOURCES) ||
     state.units.length !== startingUnitCount ||
     state.units.some(
       (unit) =>

@@ -7,7 +7,7 @@ import { chooseAiDecision, chooseFactionDecision } from './ai'
 import { decideCommands } from './tacticalSearch'
 import { learnedEvaluation, materialEvaluation, positionFeatures } from './tacticalEvaluation'
 import model from './quickAiModel.json'
-import pairedModel from './quickAiPairedModel.json'
+import pairedModel from './quickAiBalancedModel.json'
 import type { FactionId, GameState, Site, Unit, UnitType } from './types'
 
 function unit(id: string, type: UnitType, factionId: FactionId, q: number, r: number, hp = 100): Unit {
@@ -22,7 +22,7 @@ function battle(units: Unit[]): GameState {
     id, ownerId: id as FactionId, capitalFor: id as FactionId, kind: 'stronghold', name: id,
     position: { q: i ? 6 : -6, r: 0 }, hp: 100, maxHp: 100, buildings: [],
   }))
-  return { ...state, units, sites, tiles: state.tiles.map((tile) => ({ ...tile, terrain: 'plain', siteId: undefined })) }
+  return { ...state, activeFactionId: 'f1', units, sites, tiles: state.tiles.map((tile) => ({ ...tile, terrain: 'plain', siteId: undefined })) }
 }
 
 function play(state: GameState, policy: 'search' | 'learned') {

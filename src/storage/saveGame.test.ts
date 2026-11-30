@@ -93,7 +93,7 @@ describe('saved games', () => {
 
     expect(saveGame(standard, storage).ok).toBe(true)
     const legacyValue = storage.getItem(SAVE_STORAGE_KEY)
-    expect(saveGame(quick, storage).ok).toBe(true)
+    expect(saveGame({ ...quick, activeFactionId: quick.humanFactionId }, storage).ok).toBe(true)
 
     expect(storage.getItem(SAVE_STORAGE_KEY)).toBe(legacyValue)
     expect(storage.getItem(QUICK_SAVE_STORAGE_KEY)).not.toBeNull()

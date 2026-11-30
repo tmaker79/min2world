@@ -6,7 +6,7 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import { build } from 'vite'
 
 const modelPath = new URL('../src/game/quickAiModel.json', import.meta.url)
-const candidatePath = new URL('../src/game/quickAiPairedModel.json', import.meta.url)
+const candidatePath = new URL('../src/game/quickAiBalancedModel.json', import.meta.url)
 const sampleDir = new URL('./ai-data/', import.meta.url)
 const mode = process.argv[2]
 const train = mode === 'train'
@@ -77,10 +77,10 @@ async function main() {
       train: [['baseline', 'search'], ['search', 'search']],
       evaluate: [['baseline', 'search'], ['baseline', 'learned'], ['search', 'learned']],
       retrain: [['search', 'previous']],
-      compare: [['baseline', 'candidate'], ['search', 'candidate'], ['previous', 'candidate']],
+      compare: [['baseline', 'candidate'], ['search', 'candidate'], ['incumbent', 'candidate']],
     }[mode]
-    const model = compare || mode === 'evaluate' ? JSON.parse(await readFile(candidatePath, 'utf8')) : undefined
-    const split = { train: 'train', evaluate: 'heldout', retrain: 'paired-train-v2', compare: 'paired-final-v2' }[mode]
+    const model = compare ? JSON.parse(await readFile(candidatePath, 'utf8')) : undefined
+    const split = { train: 'equal-train-v3', evaluate: 'equal-heldout-v3', retrain: 'equal-paired-v3', compare: 'equal-final-v3' }[mode]
     const jobs = []
     for (let n = 0; n < count; n++) {
       const seed = `quick-ai-${split}-${n}`
@@ -118,7 +118,7 @@ async function main() {
       const scenes = results.flatMap((r) => r.rows)
       const model = fitPaired(scenes)
       await mkdir(sampleDir, { recursive: true })
-      await writeFile(new URL('paired-v2.jsonl', sampleDir), scenes.map((scene) => JSON.stringify(scene)).join('\n') + '\n')
+      await writeFile(new URL('paired-v3.jsonl', sampleDir), scenes.map((scene) => JSON.stringify(scene)).join('\n') + '\n')
       await writeFile(candidatePath, JSON.stringify(model, null, 2) + '\n')
       console.log(`${results.reduce((n, r) => n + r.seen, 0)} disagreements, ${scenes.length} sampled, ${scenes.length * 4} branch continuations`)
     } else if (train) {
@@ -131,15 +131,15 @@ async function main() {
       for (const [a, b] of pairings) for (const side of [0, 1]) {
         const games = results.filter((r) => r.players[side] === b && r.players[1 - side] === a)
         const scores = games.filter((r) => !r.error).map((r) => side === 0 ? r.score : 1 - r.score)
-        summary.push({ policy: b, against: a, side: side + 1, wins: scores.filter((v) => v === 1).length,
+        summary.push({ policy: b, against: a, faction: side === 0 ? 'blue' : 'red', wins: scores.filter((v) => v === 1).length,
           draws: scores.filter((v) => v === 0.5).length, losses: scores.filter((v) => v === 0).length, errors: games.length - scores.length })
       }
       console.table(summary)
       if (errors.length) throw new Error(JSON.stringify(errors.slice(0, 10)))
       if (compare) {
         await mkdir(sampleDir, { recursive: true })
-        const games = results.map(({ seed, players, rounds, score }) => ({ seed, players, rounds, firstSeatScore: score }))
-        await writeFile(new URL('evaluation-v2.jsonl', sampleDir), games.map((game) => JSON.stringify(game)).join('\n') + '\n')
+        const games = results.map(({ seed, players, firstFaction, rounds, score }) => ({ seed, players, firstFaction, rounds, blueScore: score }))
+        await writeFile(new URL('evaluation-v3.jsonl', sampleDir), games.map((game) => JSON.stringify(game)).join('\n') + '\n')
       }
     }
   } finally { await rm(folder, { recursive: true, force: true }) }
