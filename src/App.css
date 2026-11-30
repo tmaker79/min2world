@@ -2749,7 +2749,7 @@
 .unit-token--f4 { background: #65428d; border-color: #d5b9ee; }
 
 .unit-token--acted {
-  filter: saturate(0.25);
+  filter: saturate(0.65);
   opacity: 0.76;
 }
 

@@ -300,7 +300,10 @@ function getTileLabel(
     if (attackable) parts.push(t?.('attackable') ?? '공격 가능')
   }
   if (unit) {
-    parts.push(`${localization?.unitName(unit) ?? unit.name}, ${localization?.unitLabel(unit.type) ?? unit.type}`)
+    parts.push(
+      localization?.factionLabel(unit.factionId) ?? unit.factionId,
+      `${localization?.unitName(unit) ?? unit.name}, ${localization?.unitLabel(unit.type) ?? unit.type}`,
+    )
     parts.push(`${t?.('health') ?? '체력'} ${unit.hp}/${unit.maxHp}`)
     parts.push(
       unit.hasActed

@@ -1585,6 +1585,11 @@ describe('Milestone 07 UI', () => {
     const { container } = renderApp(state)
     const next = screen.getByRole('button', { name: /다음 부대 선택/ })
     const selected = () => container.querySelector('.unit-token--selected')?.getAttribute('data-unit-id')
+    const completed = () => Array.from(
+      container.querySelectorAll('.unit-token--acted'),
+      (token) => token.getAttribute('data-unit-id'),
+    )
+    expect(completed()).toEqual([spent.id])
     expect(next).toHaveTextContent('다음 부대 · 2')
     fireEvent.click(next)
     expect(selected()).toBe(first.id)
@@ -1610,6 +1615,7 @@ describe('Milestone 07 UI', () => {
     expect(selected()).toBeUndefined()
     expect(next).toBeDisabled()
     expect(next).toHaveTextContent('다음 부대 · 0')
+    expect(completed().sort()).toEqual([first.id, spent.id, last.id].sort())
     expect(scroll.scrollLeft).toBe(67)
     expect(screen.getByRole('button', { name: '턴 종료' })).toBeEnabled()
   })
