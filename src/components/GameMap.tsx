@@ -425,6 +425,7 @@ const TileButton = memo(function TileButton({
       data-site-selected={siteSelected ? 'true' : undefined}
       data-territory-owner={territoryOwner ?? 'unclaimed'}
       aria-disabled={disabled || undefined}
+      tabIndex={disabled ? -1 : undefined}
       onPointerDown={(event) => {
         pointerSourceRef.current =
           event.pointerType === 'touch' || event.pointerType === 'pen'

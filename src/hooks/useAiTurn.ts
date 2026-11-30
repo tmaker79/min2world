@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Dispatch } from 'react'
-import { chooseAiDecision } from '../game/ai'
+import { chooseFactionDecision, type AiDecision } from '../game/ai'
+import type { Policy } from '../game/tacticalSearch'
+import { quickAiPolicy } from '../game/quickAiPolicy'
+import { gameReducer } from '../game/reducer'
 import { comparePositions, getHexDistance } from '../game/hex'
 import {
   getSiteMaxHp,
@@ -20,6 +23,8 @@ type AiLocalization = Pick<
 
 type UseAiTurnOptions = {
   state: GameState
+  spectatorPolicy?: Policy
+  paused?: boolean
   combatActive: boolean
   dispatch: Dispatch<GameAction>
   startCombat: (attackerId: string, defenderId: string) => void
@@ -153,6 +158,8 @@ export function getAiActionAnnouncement(
 
 export function useAiTurn({
   state,
+  spectatorPolicy,
+  paused = false,
   combatActive,
   dispatch,
   startCombat,
@@ -160,32 +167,46 @@ export function useAiTurn({
   localization,
 }: UseAiTurnOptions) {
   const [announcement, setAnnouncement] = useState('')
+  const workerRef = useRef<Worker | null>(null)
+  const requestId = useRef(0)
+  const pending = useRef<{ expected: GameState; decisions: AiDecision[] } | null>(null)
+
+  useEffect(() => () => {
+    workerRef.current?.terminate()
+    workerRef.current = null
+  }, [])
 
   useEffect(() => {
     if (
       state.phase !== 'playing' ||
-      state.activeFactionId === state.humanFactionId ||
+      (!spectatorPolicy && state.activeFactionId === state.humanFactionId) ||
+      paused ||
       combatActive
     ) {
       return
     }
 
-    const decision = chooseAiDecision(state, state.activeFactionId)
-    if (!decision) {
-      return
-    }
-    const action = decision.action
-    if (import.meta.env.DEV && import.meta.env.MODE !== 'test') {
-      console.debug(
-        `[AI] ${state.activeFactionId} ${decision.reason} ${action.type}`,
-      )
-    }
-
     const reducedMotion = window.matchMedia?.(
       '(prefers-reduced-motion: reduce)',
     ).matches
-    const timer = window.setTimeout(
-      () => {
+    let timer: number | undefined
+    let cancelled = false
+    function schedule(decisions: AiDecision[]) {
+      if (!decisions.length || cancelled) return
+      const [decision, ...remaining] = decisions
+      const action = decision.action
+      timer = window.setTimeout(() => {
+        const expected = gameReducer(state, action)
+        if (expected === state) {
+          pending.current = null
+          const fallback = chooseFactionDecision(state)
+          if (fallback && gameReducer(state, fallback.action) !== state) schedule([fallback])
+          return
+        }
+        pending.current = remaining.length ? { expected, decisions: remaining } : null
+        if (import.meta.env.DEV && import.meta.env.MODE !== 'test') {
+          console.debug(`[AI] ${state.activeFactionId} ${decision.reason} ${action.type}`)
+        }
         if (action.type === 'unitAttacked') {
           setAnnouncement(getAiActionAnnouncement(state, action, undefined, localization))
           startCombat(action.attackerId, action.defenderId)
@@ -223,12 +244,57 @@ export function useAiTurn({
 
         setAnnouncement(getAiActionAnnouncement(state, action, undefined, localization))
         dispatch(action)
-      },
-      reducedMotion ? 50 : 400,
-    )
-
-    return () => window.clearTimeout(timer)
-  }, [combatActive, dispatch, localization, startCombat, startSiteAttack, state])
+      }, reducedMotion ? 50 : 400)
+    }
+    function baseline() {
+      const decision = chooseFactionDecision(state)
+      if (decision) schedule([decision])
+    }
+    const queued = pending.current
+    const policy = spectatorPolicy ?? (state.gameMode === 'quick' ? quickAiPolicy() : 'baseline')
+    function fallback() {
+      if (spectatorPolicy && spectatorPolicy !== 'baseline') {
+        void import('../game/tacticalSearch').then(({ decideCommands }) => {
+          if (!cancelled) schedule(decideCommands(state, policy))
+        }).catch(() => { if (!cancelled) baseline() })
+      } else {
+        baseline()
+      }
+    }
+    // A load/restart replaces the tile array, even when it restores the same seed and turn.
+    if (queued && queued.expected.tiles === state.tiles &&
+        queued.expected.turn === state.turn && queued.expected.activeFactionId === state.activeFactionId &&
+        queued.expected.selectedUnitId === state.selectedUnitId &&
+        gameReducer(state, queued.decisions[0].action) !== state) {
+      schedule(queued.decisions)
+    } else if (policy !== 'baseline' && typeof Worker !== 'undefined') {
+      pending.current = null
+      const id = ++requestId.current
+      try {
+        workerRef.current ??= new Worker(new URL('../game/quickAi.worker.ts', import.meta.url), { type: 'module' })
+        workerRef.current.onmessage = (event: MessageEvent<{ id: number; decisions: AiDecision[] }>) => {
+          if (event.data.id !== id || cancelled) return
+          if (event.data.decisions.length) schedule(event.data.decisions)
+          else fallback()
+        }
+        workerRef.current.onerror = () => {
+          workerRef.current?.terminate()
+          workerRef.current = null
+          if (!cancelled) fallback()
+        }
+        workerRef.current.postMessage({ id, state, policy })
+      } catch {
+        fallback()
+      }
+    } else {
+      pending.current = null
+      fallback()
+    }
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [combatActive, dispatch, localization, paused, spectatorPolicy, startCombat, startSiteAttack, state])
 
   return announcement
 }

@@ -226,6 +226,48 @@
   line-height: 1;
 }
 
+.watch-match-link, .spectator__controls a {
+  display: inline-block;
+  padding: 4px 0;
+  color: #f0d076;
+  text-underline-offset: 3px;
+  font-size: 0.85rem;
+}
+
+.spectator__controls, .spectator__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.spectator__scoreboard {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.spectator__side, .spectator__footer {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+
+.spectator__side[data-seat='blue'] { border-left: 4px solid #75bfff; }
+.spectator__side[data-seat='red'] { border-left: 4px solid #ef8e81; }
+.spectator__side span, .spectator__footer span {
+  display: block;
+  color: #bdcbd3;
+  font-size: 0.83rem;
+}
+.spectator .map-stage { flex: 1; height: auto; }
+.spectator .map-scroll, .spectator .map-tile[aria-disabled='true'] { cursor: grab; }
+.spectator .map-scroll--panning .map-tile[aria-disabled='true'] { cursor: grabbing; }
+.spectator__footer { margin-top: 8px; min-height: 64px; }
+.spectator__footer button { flex: none; }
+
 .app-chrome__meta {
   display: flex;
   align-items: center;

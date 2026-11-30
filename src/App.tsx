@@ -17,6 +17,7 @@ import { DevelopmentPanel } from './components/DevelopmentPanel'
 import { FirstTurnGuide } from './components/FirstTurnGuide'
 import { GameResultPanel } from './components/GameResultPanel'
 import { GameMap } from './components/GameMap'
+import { SpectatorMatch } from './components/SpectatorMatch'
 import type { MapTileActivationSource } from './components/GameMap'
 import { HelpPanel } from './components/HelpPanel'
 import { InfoPanel } from './components/InfoPanel'
@@ -32,6 +33,7 @@ import { BOARD_SIZE_PRESETS } from './game/hex'
 import { createInitialGameState } from './game/initialState'
 import {
   createRandomMapSeed,
+  normalizeMapSeed,
   getStartingResources,
   QUICK_OPPONENT_STARTING_UNIT_TYPES,
   QUICK_STARTING_UNIT_TYPES,
@@ -1647,6 +1649,8 @@ function App({ initialState }: AppProps = {}) {
     window.location.search,
   )
   const gameMode = initialState?.gameMode ?? runtimeGameMode
+  const params = new URLSearchParams(window.location.search)
+  const spectating = gameMode === 'quick' && params.get('watch') === '1'
   const [locale, setLocale] = useState<Locale>(() =>
     gameMode === 'quick'
       ? resolveQuickLocale()
@@ -1655,7 +1659,7 @@ function App({ initialState }: AppProps = {}) {
   const [gameState, setGameState] = useState<GameState | undefined>(() =>
     initialState ??
     (gameMode === 'quick'
-      ? createInitialGameState(createRandomMapSeed(), {
+      ? createInitialGameState((spectating && normalizeMapSeed(params.get('seed') ?? '')) || createRandomMapSeed(), {
           boardSize: BOARD_SIZE_PRESETS.tiny,
           factionCount: 2,
           humanFactionId: 'f1',
@@ -1699,11 +1703,11 @@ function App({ initialState }: AppProps = {}) {
 
   return (
     <LocalizationProvider locale={locale}>
-    <GameApp
+    {spectating ? <SpectatorMatch initial={gameState} /> : <GameApp
       initialState={gameState}
       showFirstTurnGuide={initialState === undefined}
       onLocaleChange={handleLocaleChange}
-    />
+    />}
     </LocalizationProvider>
   )
 }

@@ -1099,6 +1099,53 @@ describe('hex-map AI', () => {
     }
   })
 
+  function rearAdvanceState(): GameState {
+    const initial = economyState('ai-rear-advance')
+    const infantry: Unit = {
+      id: 'rear-infantry', name: 'Infantry', factionId: 'enemy', type: 'infantry',
+      position: { q: 0, r: 0 }, hp: 100, maxHp: 100, movementRemaining: 2, hasActed: false,
+    }
+    const capital = enemySite(initial, {
+      id: 'player-capital', kind: 'city', ownerId: 'player', capitalFor: 'player',
+      position: { q: 6, r: 1 }, footprint: [{ q: 6, r: 1 }], hp: 120, maxHp: 120,
+    })
+    return {
+      ...initial, selectedUnitId: infantry.id, units: [infantry],
+      sites: [enemyIncomeSite(initial), capital],
+    }
+  }
+
+  it('uses the open route to the front when a hill offers less progress and no shot', () => {
+    const state = rearAdvanceState()
+    state.tiles = state.tiles.map((tile) => ({
+      ...tile,
+      terrain: positionKey(tile.position) === '1,0' ? 'hill' : 'plain',
+    }))
+    const unit = state.units[0]
+    const goal = state.sites[1].position
+    const action = chooseAiAction(state)
+    expect(action?.type).toBe('unitMoved')
+    if (action?.type === 'unitMoved') {
+      expect(getHexDistance(action.destination, goal)).toBe(getHexDistance(unit.position, goal) - 2)
+    }
+  })
+
+  it('holds in a blocked corridor and advances when the next tile clears', () => {
+    const state = rearAdvanceState()
+    const unit = { ...state.units[0], movementRemaining: 1 }
+    const ally = { ...unit, id: 'front-infantry', position: { q: 1, r: 0 }, hasActed: true }
+    state.tiles = state.tiles.map((tile) => ({
+      ...tile,
+      terrain: tile.position.r === 0 || positionKey(tile.position) === '6,1' ? 'plain' : 'mountain',
+    }))
+    expect(chooseAiAction({ ...state, units: [unit, ally] })).toEqual({
+      type: 'unitWaited', unitId: unit.id,
+    })
+    expect(chooseAiAction({ ...state, units: [unit] })).toEqual({
+      type: 'unitMoved', unitId: unit.id, destination: ally.position,
+    })
+  })
+
   it('prefers a defensive hill when two archer firing positions are available', () => {
     const initial = economyState('ai-defensive-terrain')
     const archer: Unit = {

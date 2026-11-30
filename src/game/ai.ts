@@ -753,25 +753,6 @@ function chooseCapitalDefense(state: GameState, factionId: FactionId): DefenseAs
     )[0]
 }
 
-function positionCanAttack(state: GameState, unit: Unit, position: Position) {
-  const range = UNIT_STATS[unit.type].range
-  return (
-    state.units.some(
-      (enemy) =>
-        enemy.factionId !== unit.factionId &&
-        getHexDistance(position, enemy.position) <= range,
-    ) ||
-    state.sites.some(
-      (site) =>
-        isFortifiedSite(site) &&
-        site.ownerId !== unit.factionId &&
-        getSiteOccupiedPositions(site).some(
-          (cell) => getHexDistance(position, cell) <= range,
-        ),
-    )
-  )
-}
-
 function getEnemyExposure(state: GameState, unit: Unit, position: Position) {
   return state.units.filter(
     (enemy) =>
@@ -792,49 +773,43 @@ type MovementCandidate = {
 }
 
 function compareMovementCandidates(left: MovementCandidate, right: MovementCandidate) {
+  const routeDifference = left.remainingCost - right.remainingCost
   return (
     right.attackOpportunity - left.attackOpportunity ||
     right.objectiveCompleted - left.objectiveCompleted ||
     left.zonePenalty - right.zonePenalty ||
     left.exposure - right.exposure ||
+    (left.attackOpportunity === 0 ? routeDifference : 0) ||
     right.defense - left.defense ||
     left.rangePenalty - right.rangePenalty ||
-    left.remainingCost - right.remainingCost ||
+    routeDifference ||
     comparePositions(left.position, right.position)
   )
 }
 
 function chooseMovement(state: GameState, unit: Unit, target: Target) {
   const reachable = getReachablePositionCosts(state, unit)
-  const remainingCostCache = new Map<string, number>()
-  const candidates = [...reachable.keys()]
-    .map((key): MovementCandidate => {
+  const currentExposure = getEnemyExposure(state, unit, unit.position)
+  const candidates = [...reachable]
+    .map(([key, movementCost]): MovementCandidate => {
       const [q, r] = key.split(',').map(Number)
       const position = { q, r }
-      const movementCost = reachable.get(key) ?? unit.movementRemaining
-      const movementAfter = unit.movementRemaining - movementCost
-      const stoppedByZone =
-        movementAfter > 0 &&
-        isPositionInEnemyZoneOfControl(state, unit.factionId, position)
-      const canActAfterMove = movementAfter > 0 || stoppedByZone
+      const canActAfterMove = movementCost < unit.movementRemaining
+      const movedUnit = { ...unit, position }
       const attackOpportunity = Number(
-        canActAfterMove && positionCanAttack(state, unit, position),
+        canActAfterMove &&
+          (getAttackableUnits(state, movedUnit).length > 0 ||
+            getAttackableSites(state, movedUnit).length > 0),
       )
       const objectiveCompleted = Number(
         target.positions.some((candidate) => positionKey(candidate) === key) &&
           (!target.requiresAction || canActAfterMove),
       )
       const immediate = attackOpportunity > 0 || objectiveCompleted > 0
-      let remainingCost = remainingCostCache.get(key)
-      if (remainingCost === undefined) {
-        const search = getWeightedPathSearch(state, unit, position)
-        remainingCost = Math.min(
-          ...target.positions.map(
-            (candidate) => search.costs.get(positionKey(candidate)) ?? Infinity,
-          ),
-        )
-        remainingCostCache.set(key, remainingCost)
-      }
+      const search = getWeightedPathSearch(state, unit, position)
+      const remainingCost = Math.min(...target.positions.map(
+        (candidate) => search.costs.get(positionKey(candidate)) ?? Infinity,
+      ))
       const nearest = Math.min(
         ...target.referencePositions.map((reference) => getHexDistance(position, reference)),
       )
@@ -852,7 +827,10 @@ function chooseMovement(state: GameState, unit: Unit, target: Target) {
         remainingCost,
       }
     })
-    .filter((candidate) => Number.isFinite(candidate.remainingCost))
+    .filter((candidate) =>
+      candidate.attackOpportunity > 0 || candidate.objectiveCompleted > 0 ||
+      candidate.remainingCost < target.cost || candidate.exposure < currentExposure,
+    )
     .sort(compareMovementCandidates)
   return candidates[0]
     ? { type: 'unitMoved' as const, unitId: unit.id, destination: candidates[0].position }
@@ -1242,11 +1220,15 @@ export function chooseAiDecision(
   state: GameState,
   factionId = state.activeFactionId,
 ): AiDecision | undefined {
-  if (
-    state.phase !== 'playing' ||
-    state.activeFactionId !== factionId ||
-    factionId === state.humanFactionId
-  ) return undefined
+  if (factionId === state.humanFactionId) return undefined
+  return chooseFactionDecision(state, factionId)
+}
+
+export function chooseFactionDecision(
+  state: GameState,
+  factionId = state.activeFactionId,
+): AiDecision | undefined {
+  if (state.phase !== 'playing' || state.activeFactionId !== factionId) return undefined
 
   const disband = chooseDisband(state, factionId)
   if (disband) return { action: disband, reason: 'deficitDisband' }

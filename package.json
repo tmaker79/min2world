@@ -14,6 +14,11 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "ai:train": "node scripts/aiExperiment.mjs train",
+    "ai:retrain": "node scripts/aiExperiment.mjs retrain",
+    "ai:compare": "node scripts/aiExperiment.mjs compare",
+    "ai:evaluate": "node scripts/aiExperiment.mjs evaluate",
+    "ai:latency": "node scripts/aiBrowserBench.mjs",
     "verify": "npm test && npm run lint && npm run build"
   },
   "dependencies": {

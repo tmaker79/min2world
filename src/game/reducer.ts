@@ -31,7 +31,7 @@ import {
   UNIT_STATS,
 } from './rules'
 import type { UnitMovement } from './movement'
-import type { FactionId, GameAction, GameState, Site } from './types'
+import type { FactionId, GameAction, GameState, Position, Site, Unit } from './types'
 import {
   canSpendWithUpkeepReserve,
   getFactionUpkeep,
@@ -73,30 +73,34 @@ export function resolveUnitMove(
   const route = getMovementRoute(state, unit, action.destination)
   if (!route) return
 
-  const afterCost = unit.movementRemaining - route.cost
+  const { game, stoppedByZoneOfControl } = applyReachableMove(state, unit, action.destination, route.cost)
+  return { game, movement: { unitId: unit.id, path: route.path, stoppedByZoneOfControl } }
+}
+
+// The route resolver and tactical search both obtain the cost from the legal movement graph.
+export function applyReachableMove(state: GameState, unit: Unit, destination: Position, cost: number) {
+  const afterCost = unit.movementRemaining - cost
   const stoppedByZoneOfControl = afterCost > 0 &&
-    isPositionInEnemyZoneOfControl(state, unit.factionId, action.destination)
+    isPositionInEnemyZoneOfControl(state, unit.factionId, destination)
   const sites = isCivilianUnitType(unit.type)
     ? state.sites
-    : captureSiteAt(state.sites, action.destination, unit.factionId, state.turn)
+    : captureSiteAt(state.sites, destination, unit.factionId, state.turn)
   const factionOrder = getFactionOrderAfterCapture(state, sites, unit.factionId)
   const movedUnit = {
     ...unit,
-    position: { ...action.destination },
+    position: { ...destination },
     movementRemaining: stoppedByZoneOfControl ? 0 : afterCost,
     hasActed: afterCost === 0,
   }
 
-  return {
-    game: {
-      ...state,
-      phase: getCapitalPhase(sites, state.humanFactionId, factionOrder),
-      factionOrder,
-      sites,
-      units: state.units.map((candidate) => candidate.id === unit.id ? movedUnit : candidate),
-    },
-    movement: { unitId: unit.id, path: route.path, stoppedByZoneOfControl },
+  const game: GameState = {
+    ...state,
+    phase: getCapitalPhase(sites, state.humanFactionId, factionOrder),
+    factionOrder,
+    sites,
+    units: state.units.map((candidate) => candidate.id === unit.id ? movedUnit : candidate),
   }
+  return { game, stoppedByZoneOfControl }
 }
 
 export function gameReducer(state: GameState, action: GameAction): GameState {

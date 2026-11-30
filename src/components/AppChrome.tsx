@@ -67,6 +67,11 @@ export function AppChrome({
     <header className="app-chrome">
       <div className="app-chrome__brand">
         <h1>min2world</h1>
+        {gameMode === 'quick' && (
+          <a className="watch-match-link" href="?mode=quick&watch=1" target="_blank" rel="noopener">
+            {t('watchAi')}
+          </a>
+        )}
       </div>
 
       <div className="app-chrome__meta" ref={metaRef}>
