@@ -1,0 +1,53 @@
+{
+  "scores": [
+    {
+      "opponent": "v3",
+      "split": "all",
+      "wins": 100,
+      "draws": 10,
+      "losses": 90,
+      "rate": 0.525
+    },
+    {
+      "opponent": "v3",
+      "split": "reply-confirm-a-v7",
+      "wins": 50,
+      "draws": 6,
+      "losses": 44,
+      "rate": 0.53
+    },
+    {
+      "opponent": "v3",
+      "split": "reply-confirm-b-v7",
+      "wins": 50,
+      "draws": 4,
+      "losses": 46,
+      "rate": 0.52
+    },
+    {
+      "opponent": "v6",
+      "split": "all",
+      "wins": 94,
+      "draws": 10,
+      "losses": 96,
+      "rate": 0.495
+    },
+    {
+      "opponent": "search",
+      "split": "all",
+      "wins": 120,
+      "draws": 10,
+      "losses": 70,
+      "rate": 0.625
+    },
+    {
+      "opponent": "baseline",
+      "split": "all",
+      "wins": 138,
+      "draws": 9,
+      "losses": 53,
+      "rate": 0.7125
+    }
+  ],
+  "passed": false
+}

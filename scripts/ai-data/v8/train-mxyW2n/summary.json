@@ -1,0 +1,80 @@
+{
+  "scenes": 686,
+  "differing": 159,
+  "protectedScenes": 6,
+  "fit": {
+    "field": {
+      "count": 148,
+      "sum": -2.25
+    },
+    "capital+finish": {
+      "count": 14,
+      "sum": 0.75
+    },
+    "wounded+finish": {
+      "count": 66,
+      "sum": -2
+    },
+    "capital+wounded": {
+      "count": 48,
+      "sum": 0.75
+    },
+    "wounded": {
+      "count": 152,
+      "sum": 0.5
+    },
+    "finish": {
+      "count": 41,
+      "sum": -1.5
+    },
+    "capital": {
+      "count": 41,
+      "sum": 0.25
+    },
+    "capital+wounded+finish": {
+      "count": 11,
+      "sum": 0
+    }
+  },
+  "validationCount": 159,
+  "trials": [
+    {
+      "margin": 0,
+      "changes": 76,
+      "gain": 0.25
+    },
+    {
+      "margin": 0.025,
+      "changes": 0,
+      "gain": 0
+    },
+    {
+      "margin": 0.05,
+      "changes": 0,
+      "gain": 0
+    },
+    {
+      "margin": 0.1,
+      "changes": 0,
+      "gain": 0
+    },
+    {
+      "margin": 1,
+      "changes": 0,
+      "gain": 0
+    }
+  ],
+  "preference": {
+    "gains": {
+      "field": -0.014802631578947368,
+      "capital+finish": 0.041666666666666664,
+      "wounded+finish": -0.02857142857142857,
+      "capital+wounded": 0.014423076923076924,
+      "wounded": 0.003205128205128205,
+      "finish": -0.03333333333333333,
+      "capital": 0.005555555555555556,
+      "capital+wounded+finish": 0
+    },
+    "margin": 0
+  }
+}

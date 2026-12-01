@@ -9,6 +9,7 @@ import {
   positionKey,
 } from './game/hex'
 import { createInitialGameState } from './game/initialState'
+import * as mapGenerator from './game/mapGenerator'
 import type { MapGenerationOptions } from './game/mapGenerator'
 import { getFactionIncome, resolveCombat, TERRAIN_LABELS } from './game/rules'
 import { getSiteDevelopmentFootprints } from './game/siteDevelopment'
@@ -185,6 +186,8 @@ describe('Milestone 07 UI', () => {
 
   it('starts and switches quick-match language when access to localStorage is denied', () => {
     window.history.replaceState({}, '', '/?mode=quick')
+    // End Turn belongs to the human only when their faction has the initiative.
+    vi.spyOn(mapGenerator, 'createRandomMapSeed').mockReturnValue('quick-ai-equal-final-v3-0')
     const getter = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
       throw new DOMException('Storage disabled', 'SecurityError')
     })

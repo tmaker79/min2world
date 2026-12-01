@@ -4,15 +4,43 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { build } from 'vite'
+import { fitReplyPreferences, fitReplyWeights, replyWeights, saveReplyRun, summarizeMovement } from './aiReplyExperiment.mjs'
 
 const modelPath = new URL('../src/game/quickAiModel.json', import.meta.url)
 const candidatePath = new URL('../src/game/quickAiBalancedModel.json', import.meta.url)
+const combatPath = new URL('../src/game/quickAiCombatModel.json', import.meta.url)
+const sequencePath = new URL('../src/game/quickAiSequenceModel.json', import.meta.url)
+const routePath = new URL('../src/game/quickAiRouteModel.json', import.meta.url)
+const replyPath = new URL('../src/game/quickAiReplyModel.json', import.meta.url)
+const preferencePath = new URL('../src/game/quickAiPreferenceModel.json', import.meta.url)
 const sampleDir = new URL('./ai-data/', import.meta.url)
 const mode = process.argv[2]
+const generation = mode?.split('-')[1] ?? 'v3'
 const train = mode === 'train'
-const paired = mode === 'retrain'
-const compare = mode === 'compare'
-const count = Number(process.argv[3] ?? (train ? 24 : paired ? 40 : 50))
+const combat = generation === 'v4'
+const paired = mode === 'retrain' || mode === 'train-v4'
+const compare = mode?.split('-')[0] === 'compare'
+const experiments = {
+  train: { count: 24, splits: ['equal-train-v3'], pairings: [['baseline', 'search'], ['search', 'search']] },
+  evaluate: { count: 50, splits: ['equal-heldout-v3'], pairings: [['baseline', 'search'], ['baseline', 'learned'], ['search', 'learned']] },
+  retrain: { count: 40, splits: ['equal-paired-v3'], pairings: [['search', 'previous']] },
+  compare: { count: 50, splits: ['equal-final-v3'], pairings: [['baseline', 'candidate'], ['search', 'candidate'], ['incumbent', 'candidate']] },
+  'train-v4': { count: 120, splits: ['combat-train-v4'], pairings: [['search', 'v3']] },
+  'compare-v4': { count: 50, splits: ['combat-heldout-a-v4', 'combat-heldout-b-v4'],
+    pairings: [['baseline', 'candidate'], ['search', 'candidate'], ['v3', 'candidate']] },
+  'train-v5': { count: 120, splits: ['sequence-train-v5'], pairings: [['search', 'v3']] },
+  'compare-v5': { count: 50, splits: ['sequence-confirm-a-v5', 'sequence-confirm-b-v5'],
+    pairings: [['baseline', 'candidate'], ['search', 'candidate'], ['v3', 'candidate']] },
+  'train-v6': { count: 80, splits: ['route-train-v6'], pairings: [['v5', 'v3']] },
+  'compare-v6': { count: 50, splits: ['route-confirm-a-v6', 'route-confirm-b-v6'],
+    pairings: [['baseline', 'candidate'], ['search', 'candidate'], ['v3', 'candidate'], ['v5', 'candidate']] },
+  'train-v7': { count: 64, splits: ['reply-train-v7'], pairings: [['v3', 'candidate']] },
+  'compare-v7': { count: 50, splits: ['reply-confirm-a-v7', 'reply-confirm-b-v7'],
+    pairings: [['baseline', 'candidate'], ['search', 'candidate'], ['v3', 'candidate'], ['v6', 'candidate']] },
+  'train-v8': { count: 120, splits: ['preference-train-v8'], pairings: [['v3', 'v7']] },
+  'compare-v8': { count: 50, splits: ['preference-confirm-a-v8', 'preference-confirm-b-v8'],
+    pairings: [['baseline', 'candidate'], ['search', 'candidate'], ['v3', 'candidate'], ['v7', 'candidate']] },
+}
 
 function rmsScales(positions) {
   return positions[0].map((_, i) => {
@@ -45,47 +73,164 @@ function optimize(rows, scales, penalty) {
   return { scales, weights }
 }
 
-function fitPaired(scenes) {
-  // Fit a correction to the search evaluator. Equal continuation scores give
-  // no ranking label; opposite indications from the two finishers cancel.
+function fitPaired(scenes, base) {
+  // Equal continuation scores give no ranking label. The offset holds the
+  // starting evaluator fixed while fitting the extra feature weights.
   const materialScale = 30
-  const positions = scenes.flatMap((scene) => [scene.search.features, scene.previous.features])
+  const reference = base ? 'v3' : 'previous'
+  const finisher = base ? 'v3Finish' : 'baselineFinish'
+  const positions = scenes.flatMap((scene) => [scene.search.features, scene[reference].features])
   if (!positions.length) throw new Error('No disagreements sampled')
   const scales = rmsScales(positions)
   const rows = []
-  for (const { search, previous } of scenes) {
-    const advantage = (search.baselineFinish - previous.baselineFinish + search.searchFinish - previous.searchFinish) / 2
+  let preferences = 0
+  for (const scene of scenes) {
+    const search = scene.search
+    const previous = scene[reference]
+    const advantage = (search[finisher] - previous[finisher] + search.searchFinish - previous.searchFinish) / 2
     if (advantage === 0) continue
+    preferences++
+    const x = search.features.map((value, i) => value - previous.features[i])
+    if (base && x.every((v) => v === 0)) continue
     rows.push({
-      x: search.features.map((value, i) => value - previous.features[i]),
-      offset: (search.material - previous.material) / materialScale,
+      x, offset: base ? search.baseScore - previous.baseScore : (search.material - previous.material) / materialScale,
       weight: Math.abs(advantage), y: Number(advantage > 0),
     })
   }
-  if (!rows.length) throw new Error('No outcome preferences')
-  console.log(`Search preferred: ${rows.filter((row) => row.y === 1).length}; previous preferred: ${rows.filter((row) => row.y === 0).length}; equal: ${scenes.length - rows.length}`)
-  return { ...optimize(rows, scales, 0.05), materialScale, tacticalPressure: true }
+  if (!rows.length) throw new Error('No informative training pairs')
+  console.log(`${preferences} outcome preferences, ${scenes.length - preferences} equal, ${rows.length} training pairs (${rows.filter((row) => row.y === 1).length} favor search)`)
+  const residual = optimize(rows, scales, 0.05)
+  if (!base) return { ...residual, materialScale, tacticalPressure: true }
+  return { ...base, scales: [...base.scales, ...scales], weights: [...base.weights, ...residual.weights], combatExposure: true }
+}
+
+function fitSequences(scenes, base) {
+  const pairs = []
+  const remainingGain = (branch) => (branch.afterReply.material - branch.beforeReply.material) / base.materialScale
+  for (const { branches } of scenes) {
+    const count = branches.length * (branches.length - 1) / 2
+    for (let i = 0; i < branches.length; i++) for (const right of branches.slice(i + 1)) {
+      const left = branches[i]
+      pairs.push({ x: left.features.map((v, k) => v - right.features[k]), y: remainingGain(left) - remainingGain(right), weight: 1 / count })
+    }
+  }
+  if (!pairs.some((p) => p.x.some(Boolean))) throw new Error('No informative sequence pairs')
+  const scales = rmsScales(pairs.map((p) => p.x))
+  // Two-variable ridge regression. Each scene has equal influence regardless
+  // of the number of legal alternatives. Shrink the correction towards v3.
+  let exchangeSquares = 0.5 * scenes.length
+  let siegeSquares = exchangeSquares
+  let crossProduct = 0
+  let exchangeTarget = 0
+  let siegeTarget = 0
+  for (const { x, y, weight } of pairs) {
+    const exchange = x[0] / scales[0]
+    const siege = x[1] / scales[1]
+    exchangeSquares += weight * exchange * exchange
+    siegeSquares += weight * siege * siege
+    crossProduct += weight * exchange * siege
+    exchangeTarget += weight * exchange * y
+    siegeTarget += weight * siege * y
+  }
+  const determinant = exchangeSquares * siegeSquares - crossProduct ** 2
+  const weights = [
+    (siegeSquares * exchangeTarget - crossProduct * siegeTarget) / determinant,
+    (exchangeSquares * siegeTarget - crossProduct * exchangeTarget) / determinant,
+  ]
+  console.log(`${scenes.length} scenes, ${scenes.reduce((n, s) => n + s.branches.length, 0)} continuations, ${pairs.length} sequence pairs`)
+  return { ...base, scales: [...base.scales, ...scales], weights: [...base.weights, ...weights], exchangeForecast: true }
+}
+
+function fitRoutes(scenes, base, routeGain) {
+  const calibrationMap = (s) => Number(s.seed.split('-').at(-1)) % 5 === 0
+  const training = scenes.filter((s) => !calibrationMap(s))
+  const calibration = scenes.filter(calibrationMap)
+  const changedMaps = new Set(training.filter((s) => s.branches.some((b) => b.score !== s.branches[0].score)).map((s) => s.seed))
+  if (changedMaps.size < 2) throw new Error('Changing the attack hex did not change outcomes on multiple fitting maps')
+  const pairs = []
+  for (const { branches } of training) {
+    const offset = (b) => Math.min(0, b.replyScore - branches[0].replyScore)
+    for (let i = 0; i < branches.length; i++) for (const right of branches.slice(i + 1)) {
+      const left = branches[i]
+      const advantage = left.score - right.score
+      const x = left.features.map((v, k) => v - right.features[k])
+      if (advantage && x.some(Boolean)) pairs.push({ x, offset: offset(left) - offset(right),
+        y: Number(advantage > 0), weight: Math.abs(advantage) })
+    }
+  }
+  if (!pairs.length || !calibration.length) throw new Error('Insufficient route training or calibration data')
+  const fit = optimize(pairs, rmsScales(pairs.map((p) => p.x)), 0.1)
+  let bestPoints = -Infinity
+  let margin = 0
+  const calibrationResults = []
+  // Break ties in favor of the larger margin to keep more v5 choices.
+  for (const threshold of [0, 0.1, 0.25, 0.5]) {
+    let gain = 0, switches = 0
+    for (const { branches } of calibration) {
+      const original = branches[0]
+      let selected = original, best = threshold
+      for (const alternative of branches.slice(1)) {
+        const value = routeGain(original, alternative, fit)
+        if (value > best) { best = value; selected = alternative }
+      }
+      gain += selected.score - original.score
+      switches += Number(selected !== original)
+    }
+    calibrationResults.push({ margin: threshold, switches, gain })
+    if (gain >= bestPoints) { bestPoints = gain; margin = threshold }
+  }
+  console.table(calibrationResults)
+  console.log(`${changedMaps.size} fitting maps with different outcomes, ${pairs.length} informative pairs, ${calibration.length} calibration scenes, margin ${margin}`)
+  return { ...base, routes: { ...fit, margin } }
+}
+
+function reportCombatScores(games, splits) {
+  function tally(opponent, split) {
+    const matches = games.filter((g) => g.players.includes(opponent) && (!split || g.seed.startsWith(`quick-ai-${split}-`)))
+    const scores = matches.map((g) => g.players[0] === 'candidate' ? g.blueScore : 1 - g.blueScore)
+    return {
+      opponent, split: split ?? 'all', wins: scores.filter((s) => s === 1).length,
+      draws: scores.filter((s) => s === 0.5).length, losses: scores.filter((s) => s === 0).length,
+      rate: scores.reduce((sum, score) => sum + score, 0) / scores.length,
+    }
+  }
+  const direct = tally('v3')
+  const search = tally('search')
+  const baseline = tally('baseline')
+  const batches = splits.map((split) => tally('v3', split))
+  const previous = ['v5', 'v6', 'v7'].filter((p) => games.some((g) => g.players.includes(p))).map((p) => tally(p))
+  const scores = [direct, ...batches, ...previous, search, baseline]
+  console.table(scores)
+  const passed = direct.rate >= 0.55 && batches.every((b) => b.rate > 0.5) && baseline.rate >= 0.55 && search.rate >= 0.5
+  console.log(`Candidate match score criteria: ${passed ? 'pass' : 'fail'}`)
+  return { scores, passed }
+}
+
+function gameRecord({ seed, players, firstFaction, rounds, score, routeChoices, replyChoices, variant, preferences, movement }) {
+  return { seed, players, firstFaction, rounds, blueScore: score, routeChoices, replyChoices, variant, preferences, movement }
 }
 
 async function main() {
-  if (!['train', 'evaluate', 'retrain', 'compare'].includes(mode) || !Number.isInteger(count) || count < 1) throw new Error('Usage: aiExperiment.mjs train|evaluate|retrain|compare [map count]')
+  const experiment = experiments[mode]
+  const count = Number(process.argv[3] ?? experiment?.count)
+  if (!experiment || !Number.isInteger(count) || count < 1) throw new Error(`Usage: aiExperiment.mjs ${Object.keys(experiments).join('|')} [map count per split]`)
+  if (['train-v7', 'train-v8'].includes(mode) && count < 4) throw new Error('Need at least four maps for disjoint fitting and validation')
+  const { splits, pairings } = experiment
   const folder = await mkdtemp(join(tmpdir(), 'min2world-ai-'))
   try {
     await build({ configFile: false, logLevel: 'error', build: { outDir: folder, minify: false,
       lib: { entry: 'scripts/aiArena.ts', formats: ['es'], fileName: () => 'arena.mjs' } } })
-    const pairings = {
-      train: [['baseline', 'search'], ['search', 'search']],
-      evaluate: [['baseline', 'search'], ['baseline', 'learned'], ['search', 'learned']],
-      retrain: [['search', 'previous']],
-      compare: [['baseline', 'candidate'], ['search', 'candidate'], ['incumbent', 'candidate']],
-    }[mode]
-    const model = compare ? JSON.parse(await readFile(candidatePath, 'utf8')) : undefined
-    const split = { train: 'equal-train-v3', evaluate: 'equal-heldout-v3', retrain: 'equal-paired-v3', compare: 'equal-final-v3' }[mode]
+    const arena = pathToFileURL(join(folder, 'arena.mjs')).href
+    const checkpoint = { v3: candidatePath, v4: combatPath, v5: sequencePath, v6: routePath, v7: replyPath, v8: preferencePath }[generation]
+    const model = compare ? JSON.parse(await readFile(checkpoint, 'utf8')) : undefined
     const jobs = []
-    for (let n = 0; n < count; n++) {
+    for (const split of splits) for (let n = 0; n < count; n++) {
       const seed = `quick-ai-${split}-${n}`
       const pairs = train ? [pairings[n % pairings.length]] : pairings
-      for (const [a, b] of pairs) for (const players of [[a, b], [b, a]]) jobs.push({ seed, players })
+      for (const [a, b] of pairs) for (const players of [[a, b], [b, a]]) {
+        if (mode === 'train-v7') replyWeights.forEach((_, variant) => jobs.push({ seed, players, variant }))
+        else jobs.push({ seed, players })
+      }
     }
     const results = new Array(jobs.length)
     let next = 0
@@ -95,7 +240,8 @@ async function main() {
       const concurrency = Math.min(jobs.length, Math.max(1, availableParallelism() - 2), 8)
       await Promise.all(Array.from({ length: concurrency }, () => new Promise((resolve, reject) => {
         const worker = new Worker(new URL(import.meta.url), {
-          workerData: { arena: pathToFileURL(join(folder, 'arena.mjs')).href, train, paired, model },
+          workerData: { arena, train, paired, combat, trainSequences: mode === 'train-v5', trainRoutes: mode === 'train-v6',
+            trainPreferences: mode === 'train-v8', monitorMovement: mode === 'compare-v8', model },
         })
         workers.push(worker)
         const send = () => {
@@ -113,13 +259,43 @@ async function main() {
       })))
     } finally { await Promise.all(workers.map((worker) => worker.terminate())) }
     const errors = results.filter((r) => r.error)
-    if (paired) {
+    if (mode === 'train-v8') {
+      if (errors.length) throw new Error(JSON.stringify(errors.slice(0, 10)))
+      const { v7Checkpoint } = await import(arena)
+      const { model, summary } = fitReplyPreferences(results, v7Checkpoint)
+      await saveReplyRun('train', results, model, summary, generation, v7Checkpoint)
+      await writeFile(checkpoint, JSON.stringify(model, null, 2) + '\n')
+      console.log(JSON.stringify(summary))
+    } else if (mode === 'train-v7') {
+      if (errors.length) throw new Error(JSON.stringify(errors.slice(0, 10)))
+      const games = results.map(gameRecord)
+      const { model, ...summary } = fitReplyWeights(games, (await import(arena)).v3Checkpoint)
+      await saveReplyRun('train', games, model, summary)
+      await writeFile(checkpoint, JSON.stringify(model, null, 2) + '\n')
+      console.log(JSON.stringify(summary))
+    } else if (mode === 'train-v6') {
+      if (errors.length) throw new Error(JSON.stringify(errors.slice(0, 10)))
+      const scenes = results.flatMap((r) => r.rows)
+      await mkdir(sampleDir, { recursive: true })
+      await writeFile(new URL('routes-v6.jsonl', sampleDir), scenes.map((s) => JSON.stringify(s)).join('\n') + '\n')
+      const { v5Checkpoint, routeGain } = await import(arena)
+      const model = fitRoutes(scenes, v5Checkpoint, routeGain)
+      await writeFile(checkpoint, JSON.stringify(model, null, 2) + '\n')
+    } else if (mode === 'train-v5') {
+      if (errors.length) throw new Error(JSON.stringify(errors.slice(0, 10)))
+      const scenes = results.flatMap((r) => r.rows)
+      const model = fitSequences(scenes, (await import(arena)).v3Checkpoint)
+      await mkdir(sampleDir, { recursive: true })
+      await writeFile(new URL('sequences-v5.jsonl', sampleDir), scenes.map((s) => JSON.stringify(s)).join('\n') + '\n')
+      await writeFile(checkpoint, JSON.stringify(model, null, 2) + '\n')
+    } else if (paired) {
       if (errors.length) throw new Error(JSON.stringify(errors))
       const scenes = results.flatMap((r) => r.rows)
-      const model = fitPaired(scenes)
       await mkdir(sampleDir, { recursive: true })
-      await writeFile(new URL('paired-v3.jsonl', sampleDir), scenes.map((scene) => JSON.stringify(scene)).join('\n') + '\n')
-      await writeFile(candidatePath, JSON.stringify(model, null, 2) + '\n')
+      await writeFile(new URL(combat ? 'paired-v4.jsonl' : 'paired-v3.jsonl', sampleDir), scenes.map((scene) => JSON.stringify(scene)).join('\n') + '\n')
+      const base = combat ? (await import(arena)).v3Checkpoint : undefined
+      const model = fitPaired(scenes, base)
+      await writeFile(checkpoint, JSON.stringify(model, null, 2) + '\n')
       console.log(`${results.reduce((n, r) => n + r.seen, 0)} disagreements, ${scenes.length} sampled, ${scenes.length * 4} branch continuations`)
     } else if (train) {
       if (errors.length) throw new Error(JSON.stringify(errors))
@@ -138,8 +314,14 @@ async function main() {
       if (errors.length) throw new Error(JSON.stringify(errors.slice(0, 10)))
       if (compare) {
         await mkdir(sampleDir, { recursive: true })
-        const games = results.map(({ seed, players, firstFaction, rounds, score }) => ({ seed, players, firstFaction, rounds, blueScore: score }))
-        await writeFile(new URL('evaluation-v3.jsonl', sampleDir), games.map((game) => JSON.stringify(game)).join('\n') + '\n')
+        const games = results.map(gameRecord)
+        const summary = generation === 'v3' ? undefined : reportCombatScores(games, splits)
+        if (generation === 'v8') {
+          summary.movementVsParent = summarizeMovement(games.filter((g) => g.players.includes('v7')))
+          await saveReplyRun('evaluation', games, model, summary, generation, (await import(arena)).v7Checkpoint)
+        }
+        else if (generation === 'v7') await saveReplyRun('evaluation', games, model, summary)
+        else await writeFile(new URL(`evaluation-${generation}.jsonl`, sampleDir), games.map((game) => JSON.stringify(game)).join('\n') + '\n')
       }
     }
   } finally { await rm(folder, { recursive: true, force: true }) }
@@ -147,12 +329,18 @@ async function main() {
 
 if (isMainThread) await main()
 else {
-  const { match, disagreements } = await import(workerData.arena)
+  const { match, disagreements, sequenceGame, routeGame, preferenceGame, v3Checkpoint } = await import(workerData.arena)
   parentPort.on('message', ({ job, index }) => {
     try {
-      const result = workerData.paired
-        ? disagreements(job.seed, job.players, index)
-        : match(job.seed, job.players, workerData.train, index, workerData.model)
+      let result
+      if (job.variant !== undefined) {
+        const model = { ...v3Checkpoint, replies: replyWeights[job.variant] }
+        result = { ...match(job.seed, job.players, false, index, model), variant: job.variant }
+      } else if (workerData.trainPreferences) result = preferenceGame(job.seed, job.players, index)
+      else if (workerData.trainRoutes) result = routeGame(job.seed, job.players, index)
+      else if (workerData.trainSequences) result = sequenceGame(job.seed, job.players, index)
+      else if (workerData.paired) result = disagreements(job.seed, job.players, index, workerData.combat)
+      else result = match(job.seed, job.players, workerData.train, index, workerData.model, workerData.monitorMovement)
       parentPort.postMessage({ index, result })
     } catch (error) {
       parentPort.postMessage({ index, result: { ...job, error: error.message } })

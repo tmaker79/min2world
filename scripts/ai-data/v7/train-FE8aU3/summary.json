@@ -1,0 +1,85 @@
+{
+  "trials": [
+    {
+      "index": 0,
+      "weights": {
+        "field": 0,
+        "capital": 1
+      },
+      "fit": {
+        "wins": 46,
+        "draws": 3,
+        "losses": 47,
+        "points": 47.5
+      },
+      "validation": {
+        "wins": 15,
+        "draws": 1,
+        "losses": 16,
+        "points": 15.5
+      }
+    },
+    {
+      "index": 1,
+      "weights": {
+        "field": 0.35,
+        "capital": 0.35
+      },
+      "fit": {
+        "wins": 43,
+        "draws": 2,
+        "losses": 51,
+        "points": 44
+      },
+      "validation": {
+        "wins": 14,
+        "draws": 0,
+        "losses": 18,
+        "points": 14
+      }
+    },
+    {
+      "index": 2,
+      "weights": {
+        "field": 0.35,
+        "capital": 1
+      },
+      "fit": {
+        "wins": 42,
+        "draws": 2,
+        "losses": 52,
+        "points": 43
+      },
+      "validation": {
+        "wins": 13,
+        "draws": 0,
+        "losses": 19,
+        "points": 13
+      }
+    },
+    {
+      "index": 3,
+      "weights": {
+        "field": 1,
+        "capital": 1
+      },
+      "fit": {
+        "wins": 42,
+        "draws": 5,
+        "losses": 49,
+        "points": 44.5
+      },
+      "validation": {
+        "wins": 17,
+        "draws": 1,
+        "losses": 14,
+        "points": 17.5
+      }
+    }
+  ],
+  "finalists": [
+    3,
+    0
+  ],
+  "selected": 3
+}

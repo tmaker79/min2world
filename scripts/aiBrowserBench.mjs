@@ -2,17 +2,33 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { build, preview } from 'vite'
 
-const chrome = process.argv[2] || process.env.CHROME_BIN
+const args = process.argv.slice(2)
+const checkpoints = { '--v4': 'quickAiCombatModel.json', '--v5': 'quickAiSequenceModel.json', '--v6': 'quickAiRouteModel.json', '--v7': 'quickAiReplyModel.json', '--v8': 'quickAiPreferenceModel.json' }
+const version = args.find((arg) => Object.hasOwn(checkpoints, arg))
+const chrome = args.find((arg) => arg !== version) || process.env.CHROME_BIN
 if (!chrome) throw new Error('Pass the path to Chrome/Chromium or set CHROME_BIN')
 const work = await mkdtemp(join(tmpdir(), 'min2world-browser-'))
 const outDir = join(work, 'dist')
 let browser, server, timer
 try {
-  await build({ configFile: false, logLevel: 'error', build: { outDir,
+  // Exercise the production worker with the candidate before changing the live default.
+  let usedCandidate = false
+  const worker = version ? { plugins: () => [{
+    name: 'bench-candidate-checkpoint', enforce: 'pre',
+    resolveId(id, importer) {
+      if (importer?.endsWith('/tacticalSearch.ts') && /^\.\/quickAi\w*Model\.json$/.test(id)) {
+        usedCandidate = true
+        return fileURLToPath(new URL(`../src/game/${checkpoints[version]}`, import.meta.url)).replaceAll('\\', '/')
+      }
+    },
+  }] } : undefined
+  await build({ configFile: false, logLevel: 'error', worker, build: { outDir,
     rollupOptions: { input: 'scripts/aiLatency.ts', preserveEntrySignatures: 'strict',
       output: { entryFileNames: 'bench.js' } } } })
+  if (version && !usedCandidate) throw new Error('Candidate checkpoint was not loaded by the worker build')
   await writeFile(join(outDir, 'index.html'), `<!doctype html><script type="module">
     import { benchmark } from './bench.js'
     let result
@@ -43,7 +59,8 @@ try {
   browser.once('error', (error) => finish({ error: error.message }))
   const report = await result
   if (report.error) throw new Error(report.error)
-  console.log(JSON.stringify(report, null, 2))
+  console.log(JSON.stringify({ checkpoint: version?.slice(2) ?? 'default', ...report }, null, 2))
+  if (version && !(report.metrics.learned.p95ms <= 200)) throw new Error('Candidate exceeded the 200 ms worker budget')
 } finally {
   clearTimeout(timer)
   if (browser && browser.exitCode === null && browser.pid) {

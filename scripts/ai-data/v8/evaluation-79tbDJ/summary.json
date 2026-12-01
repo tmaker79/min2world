@@ -1,0 +1,73 @@
+{
+  "scores": [
+    {
+      "opponent": "v3",
+      "split": "all",
+      "wins": 92,
+      "draws": 9,
+      "losses": 99,
+      "rate": 0.4825
+    },
+    {
+      "opponent": "v3",
+      "split": "preference-confirm-a-v8",
+      "wins": 43,
+      "draws": 4,
+      "losses": 53,
+      "rate": 0.45
+    },
+    {
+      "opponent": "v3",
+      "split": "preference-confirm-b-v8",
+      "wins": 49,
+      "draws": 5,
+      "losses": 46,
+      "rate": 0.515
+    },
+    {
+      "opponent": "v7",
+      "split": "all",
+      "wins": 98,
+      "draws": 4,
+      "losses": 98,
+      "rate": 0.5
+    },
+    {
+      "opponent": "search",
+      "split": "all",
+      "wins": 119,
+      "draws": 7,
+      "losses": 74,
+      "rate": 0.6125
+    },
+    {
+      "opponent": "baseline",
+      "split": "all",
+      "wins": 134,
+      "draws": 11,
+      "losses": 55,
+      "rate": 0.6975
+    }
+  ],
+  "passed": false,
+  "movementVsParent": {
+    "v7": {
+      "moves": 45241,
+      "reversals": 1857,
+      "opportunities": 615,
+      "attacked": 404,
+      "nearThreatenedCapital": 5,
+      "incompleteOrLost": 18,
+      "unexplained": 188
+    },
+    "candidate": {
+      "moves": 45302,
+      "reversals": 1847,
+      "opportunities": 596,
+      "attacked": 405,
+      "nearThreatenedCapital": 4,
+      "incompleteOrLost": 20,
+      "unexplained": 167
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "checkpoint": "v8",
+  "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "metrics": {
+    "baseline": {
+      "decisions": 9791,
+      "p95ms": 3.699999999254942
+    },
+    "search": {
+      "decisions": 5154,
+      "p95ms": 4.400000000372529
+    },
+    "learned": {
+      "decisions": 2985,
+      "p95ms": 6.299999998882413
+    }
+  }
+}
