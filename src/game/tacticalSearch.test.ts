@@ -16,6 +16,7 @@ import sequenceModel from './quickAiSequenceModel.json'
 import routeModel from './quickAiRouteModel.json'
 import replyModel from './quickAiReplyModel.json'
 import preferenceModel from './quickAiPreferenceModel.json'
+import focusModel from './quickAiFocusModel.json'
 import type { FactionId, GameState, GameAction, Site, Unit, UnitType } from './types'
 
 function unit(id: string, type: UnitType, factionId: FactionId, q: number, r: number, hp = 100): Unit {
@@ -33,14 +34,14 @@ function battle(units: Unit[]): GameState {
   return { ...state, activeFactionId: 'f1', units, sites, tiles: state.tiles.map((tile) => ({ ...tile, terrain: 'plain', siteId: undefined })) }
 }
 
-type TacticalPolicy = 'search' | 'learned' | 'v4' | 'v5' | 'v6' | 'v7' | 'v8'
-const candidateModes: Record<string, TacticalPolicy[]> = { 'candidate-v4': ['v4'], 'candidate-v5': ['v5'], 'candidate-v6': ['v6'], 'candidate-v7': ['v7'], 'candidate-v8': ['v8'] }
+type TacticalPolicy = 'search' | 'learned' | 'v4' | 'v5' | 'v6' | 'v7' | 'v8' | 'v9'
+const candidateModes: Record<string, TacticalPolicy[]> = { 'candidate-v4': ['v4'], 'candidate-v5': ['v5'], 'candidate-v6': ['v6'], 'candidate-v7': ['v7'], 'candidate-v8': ['v8'], 'candidate-v9': ['v9'] }
 const tacticalPolicies = candidateModes[import.meta.env.MODE] ?? ['search', 'learned']
 const evaluateV4 = learnedEvaluation(combatModel)
 const evaluateV5 = learnedEvaluation(sequenceModel)
 const evaluateV6 = learnedEvaluation(routeModel)
 const evaluateV7 = learnedEvaluation(replyModel)
-const candidateEvaluators = { v4: evaluateV4, v5: evaluateV5, v6: evaluateV6, v7: evaluateV7, v8: learnedEvaluation(preferenceModel) }
+const candidateEvaluators = { v4: evaluateV4, v5: evaluateV5, v6: evaluateV6, v7: evaluateV7, v8: learnedEvaluation(preferenceModel), v9: learnedEvaluation(focusModel) }
 
 function play(state: GameState, policy: TacticalPolicy) {
   const actions = policy === 'search' || policy === 'learned'
@@ -55,6 +56,47 @@ function play(state: GameState, policy: TacticalPolicy) {
 }
 
 describe('quick battle tactical search', () => {
+  it('can replace a wait with two legal attacks in the same turn, including the finishing move', () => {
+    const state = battle([unit('spear', 'spearman', 'f1', -3, -2, 85), unit('rider', 'cavalry', 'f1', -2, -2, 48),
+      unit('target', 'infantry', 'f2', -4, -1, 44)])
+    state.sites[0].hp = 32
+    const parent = planCommands(state, candidateEvaluators.v8)
+    expect(parent.at(-1)?.action).toEqual({ type: 'unitWaited', unitId: 'spear' })
+    const model = { ...preferenceModel, focus: { weights: [0, 1, 0, 0, 0, 0], margin: 0 } }
+    const commands = planCommands(state, learnedEvaluation(model))
+    const attacks = commands.map((d) => d.action).filter((a) => a.type === 'unitAttacked')
+    expect(attacks.map((a) => [a.attackerId, a.defenderId])).toEqual([['spear', 'target'], ['rider', 'target']])
+    const end = commands.reduce((s, d) => {
+      const next = gameReducer(s, d.action)
+      expect(next).not.toBe(s)
+      return next
+    }, state)
+    expect(end.turn).toBe(state.turn)
+    expect(end.units.map((u) => u.id)).toEqual(['spear', 'rider'])
+    expect(planCommands(state, learnedEvaluation({ ...model, focus: { ...model.focus, margin: 1 } }))).toEqual(parent)
+  })
+
+  it('preserves a non-attacking advance even when the pair gets a positive score', () => {
+    const state = battle([unit('front', 'infantry', 'f1', 2, 1, 87), unit('ally', 'cavalry', 'f1', -1, -1, 31),
+      unit('target', 'infantry', 'f2', 1, 0, 97)])
+    const evaluate = learnedEvaluation({ ...preferenceModel, focus: { weights: [1, 0, 0, 0, 0, 0], margin: 0 } })
+    const observed: string[] = []
+    evaluate.recordFocus = (_, option, used) => { if (!used && !option.capitalLost) observed.push(option.movement) }
+    expect(planCommands(state, evaluate)).toEqual(planCommands(state, candidateEvaluators.v8))
+    expect(observed).toEqual(['advance'])
+  })
+
+  it('keeps the parent decision when a double attack would leave a known capital capture', () => {
+    const state = battle([unit('rider', 'cavalry', 'f1', -4, 2, 57), unit('ally', 'spearman', 'f1', -3, -2, 28),
+      unit('enemyRider', 'cavalry', 'f2', -3, 0, 67), unit('target', 'spearman', 'f2', -3, -1, 63)])
+    state.sites[0].hp = 32
+    const evaluate = learnedEvaluation({ ...preferenceModel, focus: { weights: [1, 0, 0, 0, 0, 0], margin: 0 } })
+    const observed: boolean[] = []
+    evaluate.recordFocus = (_, option, used) => { observed.push(option.capitalLost && !used) }
+    expect(planCommands(state, evaluate)).toEqual(planCommands(state, candidateEvaluators.v8))
+    expect(observed).toEqual([true])
+  })
+
   it('detects a second field attack only when a different opponent can act', () => {
     const state = battle([unit('prey', 'infantry', 'f1', 0, 0, 45),
       unit('a', 'archer', 'f2', 2, 0), unit('b', 'archer', 'f2', 0, 2)])

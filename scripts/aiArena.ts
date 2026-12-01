@@ -1,23 +1,24 @@
 import { BOARD_SIZE_PRESETS, getHexDistance } from '../src/game/hex'
 import { isMilitaryUnitType, UNIT_STATS } from '../src/game/gameCatalog'
-import { sequenceScene, snapshot } from './aiSequences'
+import { sequenceScene, snapshot, updateSurvivors } from './aiSequences'
 import { traceRoute } from './aiRoutes'
 import { traceMovement } from './aiMovement'
 import { createInitialGameState } from '../src/game/initialState'
 import { gameReducer } from '../src/game/reducer'
 import { decideCommands, type Policy } from '../src/game/tacticalSearch'
 import { attackRoutes, describeRoute, planCommands } from '../src/game/tacticalPlanner'
-import { exposureFeatures, learnedEvaluation, materialEvaluation, positionFeatures, type Evaluator, type ReplyFork, type ValueModel } from '../src/game/tacticalEvaluation'
+import { exposureFeatures, learnedEvaluation, materialEvaluation, positionFeatures, type Evaluator, type FocusOption, type ReplyFork, type ValueModel } from '../src/game/tacticalEvaluation'
 import previousModel from '../src/game/quickAiModel.json'
 import incumbentModel from '../src/game/quickAiPairedModel.json'
 import balancedModel from '../src/game/quickAiBalancedModel.json'
 import sequenceModel from '../src/game/quickAiSequenceModel.json'
 import routeModel from '../src/game/quickAiRouteModel.json'
 import replyModel from '../src/game/quickAiReplyModel.json'
+import preferenceModel from '../src/game/quickAiPreferenceModel.json'
 import type { AiDecision } from '../src/game/ai'
 import type { GameAction, GameState } from '../src/game/types'
 
-type Player = Policy | 'previous' | 'incumbent' | 'v3' | 'v5' | 'v6' | 'v7' | 'candidate'
+type Player = Policy | 'previous' | 'incumbent' | 'v3' | 'v5' | 'v6' | 'v7' | 'v8' | 'candidate'
 type Players = [Player, Player]
 type Observer = (state: GameState, decisions: AiDecision[], step: number) => void
 type ActionObserver = (before: GameState, action: GameAction, after: GameState) => void
@@ -27,8 +28,9 @@ const v3 = learnedEvaluation(balancedModel)
 const v5 = learnedEvaluation(sequenceModel)
 const v6 = learnedEvaluation(routeModel)
 const v7 = learnedEvaluation(replyModel)
-export { balancedModel as v3Checkpoint, sequenceModel as v5Checkpoint, replyModel as v7Checkpoint }
-export { routeGain } from '../src/game/tacticalPlanner'
+const v8 = learnedEvaluation(preferenceModel)
+export { balancedModel as v3Checkpoint, sequenceModel as v5Checkpoint, replyModel as v7Checkpoint, preferenceModel as v8Checkpoint }
+export { focusFeatures, focusScore, routeGain } from '../src/game/tacticalPlanner'
 
 function opening(seed: string) {
   return createInitialGameState(seed, {
@@ -54,6 +56,7 @@ function choose(state: GameState, player: Player, random?: () => number, candida
   if (player === 'v5') return planCommands(state, v5, random)
   if (player === 'v6') return planCommands(state, v6, random)
   if (player === 'v7') return planCommands(state, v7, random)
+  if (player === 'v8') return planCommands(state, v8, random)
   if (player === 'learned') return decideCommands(state, player, random)
   if (!candidate) throw new Error('Missing candidate checkpoint')
   return planCommands(state, candidate, random)
@@ -166,6 +169,60 @@ export function preferenceGame(seed: string, players: Players, gameIndex: number
   return { seed, players, firstFaction: initial.activeFactionId, rounds: result.rounds, blueScore: result.score, seen, scenes }
 }
 
+function replayFocus(root: GameState, option: FocusOption, actions: readonly GameAction[], policy: 'v3' | 'v8') {
+  const actor = root.activeFactionId
+  const original = new Set([...option.attackers, option.target])
+  function snapshotHp(state: GameState) {
+    const hp = (id: string) => original.has(id) ? state.units.find((u) => u.id === id)?.hp ?? 0 : 0
+    return { attackers: option.attackers.map(hp), target: hp(option.target), capital: state.sites.find((s) => s.capitalFor === actor)?.hp ?? 0 }
+  }
+  const decisions = actions.map((action): AiDecision => ({ action, reason: 'tacticalMove' }))
+  const start = apply(root, decisions, undefined, (before, _, after) => updateSurvivors(original, before, after))
+  const immediate = snapshotHp(start)
+  let ownEnd: ReturnType<typeof snapshotHp> | undefined, replyEnd: ReturnType<typeof snapshotHp> | undefined
+  let last = start
+  const result = play(start, [policy, policy], undefined, undefined, undefined, (before, action, after) => {
+    if (replyEnd) return
+    if (action.type === 'turnEnded') {
+      if (before.activeFactionId === actor) ownEnd = snapshotHp(before)
+      else replyEnd = snapshotHp(before)
+    }
+    updateSurvivors(original, before, after)
+    last = after
+  })
+  return { score: actor === root.humanFactionId ? result.score : 1 - result.score, rounds: result.rounds, immediate,
+    ownEnd: ownEnd ?? snapshotHp(last), ownComplete: !!ownEnd, replyEnd: replyEnd ?? snapshotHp(last), replyComplete: !!replyEnd }
+}
+
+export function focusGame(seed: string, players: Players, gameIndex: number) {
+  const initial = opening(seed)
+  const random = seededRandom(seed, gameIndex)
+  const parent = learnedEvaluation(preferenceModel)
+  const observed: Players = [players[0] === 'v8' ? 'candidate' : players[0], players[1] === 'v8' ? 'candidate' : players[1]]
+  const samples = new Map<number, { root: GameState; option: FocusOption; step: number }>()
+  const seen = [0, 0, 0]
+  let pending: FocusOption | undefined
+  parent.recordFocus = (_, option) => { pending = option }
+  const result = play(initial, observed, (root, _, step) => {
+    if (!pending) return
+    const phase = root.turn <= 12 ? 0 : root.turn <= 35 ? 1 : 2
+    if (random() < 1 / ++seen[phase]) samples.set(phase, { root, option: pending, step })
+    pending = undefined
+  }, undefined, parent)
+  const scenes = [...samples.values()].map(({ root, option, step }) => {
+    if (JSON.stringify(choose(root, 'v8').map((d) => d.action)) !== JSON.stringify(option.quiet)) {
+      throw new Error(`Parent choice changed on ${seed} at ${step}`)
+    }
+    const branch = (actions: readonly GameAction[]) => ({
+      v3: replayFocus(root, option, actions, 'v3'), v8: replayFocus(root, option, actions, 'v8'),
+    })
+    return { turn: root.turn, step, actor: root.activeFactionId, ...option, outcomes: {
+      quiet: branch(option.quiet), first: branch(option.first), pair: branch([...option.first, ...option.second]),
+    } }
+  })
+  return { seed, players, firstFaction: initial.activeFactionId, rounds: result.rounds, blueScore: result.score, seen, scenes }
+}
+
 export function match(seed: string, players: Players, training = false, gameIndex = 0, model?: ValueModel, monitorMovement = false) {
   const positions: number[][] = []
   const record: Observer = (state, decisions) => {
@@ -174,6 +231,20 @@ export function match(seed: string, players: Players, training = false, gameInde
   const initial = opening(seed)
   const evaluate = model && learnedEvaluation(model)
   const movement = monitorMovement ? traceMovement(initial) : undefined
+  const focus = { opportunities: 0, eligible: 0, protected: 0, used: 0, kills: 0, usedWait: 0, usedRetreat: 0 }
+  let firstFocus: { turn: number; option: FocusOption } | undefined
+  if (evaluate?.focus) evaluate.recordFocus = (state, option, used) => {
+    focus.opportunities++
+    const eligible = option.movement === 'wait' || option.movement === 'retreat'
+    focus.eligible += Number(eligible)
+    focus.protected += Number(eligible && option.capitalLost)
+    if (!used) return
+    focus.used++
+    if (option.movement === 'wait') focus.usedWait++
+    if (option.movement === 'retreat') focus.usedRetreat++
+    focus.kills += option.features[1]
+    firstFocus ??= { turn: state.turn, option }
+  }
   const byContext: Record<string, { seen: number; switches: number }> = {}
   const preferences = { disagreements: 0, protected: 0, switches: 0, byContext }
   let firstPreferenceSwitch: { turn: number; context: string; single: readonly GameAction[]; double: readonly GameAction[] } | undefined
@@ -207,7 +278,7 @@ export function match(seed: string, players: Players, training = false, gameInde
   return { seed, players, firstFaction: initial.activeFactionId, positions, ...result, routeChoices: evaluate?.routes ? routeChoices : undefined,
     replyChoices: evaluate?.replies ? { ...replyChoices, firstSwitch } : undefined,
     preferences: evaluate?.replies?.preference ? { ...preferences, ...(firstPreferenceSwitch && { firstSwitch: firstPreferenceSwitch }) } : undefined,
-    movement: movement?.sides }
+    movement: movement?.sides, focus: evaluate?.focus ? { ...focus, firstFocus } : undefined }
 }
 
 type Scene = { root: GameState; step: number; search: AiDecision[]; previous: AiDecision[] }

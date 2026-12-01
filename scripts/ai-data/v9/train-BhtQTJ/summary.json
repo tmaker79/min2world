@@ -1,0 +1,51 @@
+{
+  "features": [
+    "bias",
+    "targetKilled",
+    "targetHpRemoved",
+    "attackersHpLost",
+    "weakestAttackerHp",
+    "replyLoss"
+  ],
+  "focus": {
+    "weights": [
+      -0.0503896741105026,
+      0.05409279887916224,
+      -0.028991452039791192,
+      0.05652880774286573,
+      -0.08274939815346634,
+      -0.038592945250826294
+    ],
+    "margin": 1
+  },
+  "protectedScenes": 10,
+  "fit": 268,
+  "validation": 95,
+  "trials": [
+    {
+      "margin": 0,
+      "changes": 13,
+      "gain": -2.75
+    },
+    {
+      "margin": 0.02,
+      "changes": 0,
+      "gain": 0
+    },
+    {
+      "margin": 0.05,
+      "changes": 0,
+      "gain": 0
+    },
+    {
+      "margin": 0.1,
+      "changes": 0,
+      "gain": 0
+    },
+    {
+      "margin": 1,
+      "changes": 0,
+      "gain": 0
+    }
+  ]
+}

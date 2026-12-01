@@ -32,6 +32,9 @@
     "ai:train:v8": "node scripts/aiExperiment.mjs train-v8",
     "ai:compare:v8": "node scripts/aiExperiment.mjs compare-v8",
     "ai:tactics:v8": "vitest run --mode candidate-v8 src/game/tacticalSearch.test.ts scripts/aiMovement.test.ts",
+    "ai:train:v9": "node scripts/aiExperiment.mjs train-v9",
+    "ai:compare:v9": "node scripts/aiExperiment.mjs compare-v9",
+    "ai:tactics:v9": "vitest run --mode candidate-v9 src/game/tacticalSearch.test.ts scripts/aiMovement.test.ts",
     "ai:evaluate": "node scripts/aiExperiment.mjs evaluate",
     "ai:latency": "node scripts/aiBrowserBench.mjs",
     "verify": "npm test && npm run lint && npm run build"

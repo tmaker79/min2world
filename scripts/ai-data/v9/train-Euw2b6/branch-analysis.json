@@ -1,0 +1,159 @@
+{
+  "source": "games.jsonl",
+  "parent": "v8",
+  "continuations": [
+    "v3",
+    "v8"
+  ],
+  "scoreConvention": "Win 1, draw 0.5, loss 0, from the acting faction. Per-scene comparisons average the two continuations.",
+  "sourceGames": 192,
+  "sourceMaps": 96,
+  "observedOpportunities": 1428,
+  "sampledScenes": 373,
+  "continuationGames": 2238,
+  "immediate": {
+    "targetKilled": 141,
+    "targetKilledAndBothAttackersAlive": 68
+  },
+  "eligible": {
+    "definition": "Parent waited or increased distance to the target, and the planned two attacks did not expose a known capital loss.",
+    "scenes": 297,
+    "pairVsParent": {
+      "higher": 38,
+      "tie": 209,
+      "lower": 50,
+      "net": -11.5,
+      "bothHigher": 8,
+      "bothLower": 14,
+      "anyChange": 92
+    },
+    "pairVsFirst": {
+      "higher": 20,
+      "tie": 254,
+      "lower": 23,
+      "net": -2.75,
+      "bothHigher": 4,
+      "bothLower": 7,
+      "anyChange": 46
+    },
+    "pairKilledTargetVsParent": {
+      "higher": 14,
+      "tie": 77,
+      "lower": 19,
+      "net": -5.75,
+      "bothHigher": 3,
+      "bothLower": 7,
+      "anyChange": 35
+    },
+    "fullyObservedReplyByContinuation": {
+      "pair": {
+        "targetGone": 344,
+        "alliesAlive": 121,
+        "capitalHp": 63023,
+        "lowerCap": 61,
+        "n": 592
+      },
+      "quiet": {
+        "targetGone": 57,
+        "alliesAlive": 377,
+        "capitalHp": 62784,
+        "lowerCap": 66,
+        "n": 592
+      },
+      "first": {
+        "targetGone": 200,
+        "alliesAlive": 133,
+        "capitalHp": 62963,
+        "lowerCap": 63,
+        "n": 592
+      }
+    }
+  },
+  "examples": [
+    {
+      "seed": "quick-ai-focus-train-v9-4",
+      "turn": 15,
+      "step": 435,
+      "actor": "f2",
+      "order": [
+        "parent",
+        "first",
+        "pair"
+      ],
+      "scores": {
+        "v3": [
+          0,
+          0,
+          0.5
+        ],
+        "v8": [
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "seed": "quick-ai-focus-train-v9-87",
+      "turn": 9,
+      "step": 216,
+      "actor": "f2",
+      "order": [
+        "parent",
+        "first",
+        "pair"
+      ],
+      "scores": {
+        "v3": [
+          1,
+          1,
+          0
+        ],
+        "v8": [
+          1,
+          1,
+          0
+        ]
+      },
+      "v8PairAttacksThroughOpponentTurn": {
+        "columns": [
+          "faction",
+          "attacker",
+          "defender",
+          "attackerHpAfter",
+          "defenderHpAfter"
+        ],
+        "events": [
+          [
+            "f2",
+            "f2-spearman-3",
+            "f1-infantry-produced-1",
+            0,
+            20
+          ],
+          [
+            "f2",
+            "f2-cavalry-produced-1",
+            "f1-infantry-produced-1",
+            48,
+            0
+          ],
+          [
+            "f1",
+            "f1-archer-2",
+            "f2-cavalry-produced-1",
+            100,
+            23
+          ],
+          [
+            "f1",
+            "f1-archer-produced-1",
+            "f2-cavalry-produced-1",
+            100,
+            0
+          ]
+        ]
+      }
+    }
+  ]
+}

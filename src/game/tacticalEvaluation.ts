@@ -3,12 +3,18 @@ import { isUnitGarrisonedInFortifiedSite, resolveCombat, resolveSiteCombat } fro
 import { isMilitaryUnitType, MILITARY_UNIT_TYPES, UNIT_STATS } from './gameCatalog'
 import { getFactionNetIncome } from './upkeep'
 import { getSiteOccupiedPositions } from './siteFootprint'
-import type { FactionId, GameAction, GameState, Unit } from './types'
+import type { FactionId, GameAction, GameState, Position, Unit } from './types'
 
 export type RouteModel = { scales: number[]; weights: number[]; margin: number }
 export type ReplyPreference = { gains: Record<string, number>; margin: number }
 export type ReplyModel = { field: number; capital: number; preference?: ReplyPreference }
 export type ReplyFork = { context: string; forcedCapture: boolean; single: readonly GameAction[]; double: readonly GameAction[]; usedSingle: boolean }
+export type FocusModel = { weights: number[]; margin: number }
+export type FocusOption = {
+  target: string; attackers: [string, string]; first: readonly GameAction[]; second: readonly GameAction[]
+  quiet: readonly GameAction[]; features: number[]; capitalLost: boolean
+  origin: Position; destination: Position; targetTile: Position; movement: 'wait' | 'retreat' | 'advance' | 'lateral'
+}
 export type ValueModel = {
   scales: number[]
   weights: number[]
@@ -18,6 +24,7 @@ export type ValueModel = {
   exchangeForecast?: boolean
   routes?: RouteModel
   replies?: ReplyModel
+  focus?: FocusModel
 }
 export type Evaluator = ((state: GameState, perspective: FactionId) => number) & {
   routes?: RouteModel
@@ -25,6 +32,8 @@ export type Evaluator = ((state: GameState, perspective: FactionId) => number) &
   replies?: ReplyModel
   recordReplyChoice?: (turn: number, atRisk: boolean, capture: boolean, original: readonly GameAction[], chosen: readonly GameAction[]) => void
   recordReplyFork?: (state: GameState, fork: ReplyFork) => void
+  focus?: FocusModel
+  recordFocus?: (state: GameState, option: FocusOption, used: boolean) => void
 }
 const tacticalReach = Math.max(...MILITARY_UNIT_TYPES.map((type) => UNIT_STATS[type].movement + UNIT_STATS[type].range))
 
@@ -127,5 +136,6 @@ export function learnedEvaluation(model: ValueModel): Evaluator {
   }
   if (model.routes) evaluate.routes = model.routes
   if (model.replies) evaluate.replies = model.replies
+  if (model.focus) evaluate.focus = model.focus
   return evaluate
 }

@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { build } from 'vite'
 import { fitReplyPreferences, fitReplyWeights, replyWeights, saveReplyRun, summarizeMovement } from './aiReplyExperiment.mjs'
+import { fitFocus } from './aiFocusExperiment.mjs'
 
 const modelPath = new URL('../src/game/quickAiModel.json', import.meta.url)
 const candidatePath = new URL('../src/game/quickAiBalancedModel.json', import.meta.url)
@@ -13,6 +14,7 @@ const sequencePath = new URL('../src/game/quickAiSequenceModel.json', import.met
 const routePath = new URL('../src/game/quickAiRouteModel.json', import.meta.url)
 const replyPath = new URL('../src/game/quickAiReplyModel.json', import.meta.url)
 const preferencePath = new URL('../src/game/quickAiPreferenceModel.json', import.meta.url)
+const focusPath = new URL('../src/game/quickAiFocusModel.json', import.meta.url)
 const sampleDir = new URL('./ai-data/', import.meta.url)
 const mode = process.argv[2]
 const generation = mode?.split('-')[1] ?? 'v3'
@@ -40,6 +42,9 @@ const experiments = {
   'train-v8': { count: 120, splits: ['preference-train-v8'], pairings: [['v3', 'v7']] },
   'compare-v8': { count: 50, splits: ['preference-confirm-a-v8', 'preference-confirm-b-v8'],
     pairings: [['baseline', 'candidate'], ['search', 'candidate'], ['v3', 'candidate'], ['v7', 'candidate']] },
+  'train-v9': { count: 96, splits: ['focus-train-v9'], pairings: [['v3', 'v8']] },
+  'compare-v9': { count: 50, splits: ['focus-confirm-a-v9', 'focus-confirm-b-v9'],
+    pairings: [['baseline', 'candidate'], ['search', 'candidate'], ['v3', 'candidate'], ['v8', 'candidate']] },
 }
 
 function rmsScales(positions) {
@@ -198,7 +203,7 @@ function reportCombatScores(games, splits) {
   const search = tally('search')
   const baseline = tally('baseline')
   const batches = splits.map((split) => tally('v3', split))
-  const previous = ['v5', 'v6', 'v7'].filter((p) => games.some((g) => g.players.includes(p))).map((p) => tally(p))
+  const previous = ['v5', 'v6', 'v7', 'v8'].filter((p) => games.some((g) => g.players.includes(p))).map((p) => tally(p))
   const scores = [direct, ...batches, ...previous, search, baseline]
   console.table(scores)
   const passed = direct.rate >= 0.55 && batches.every((b) => b.rate > 0.5) && baseline.rate >= 0.55 && search.rate >= 0.5
@@ -206,22 +211,22 @@ function reportCombatScores(games, splits) {
   return { scores, passed }
 }
 
-function gameRecord({ seed, players, firstFaction, rounds, score, routeChoices, replyChoices, variant, preferences, movement }) {
-  return { seed, players, firstFaction, rounds, blueScore: score, routeChoices, replyChoices, variant, preferences, movement }
+function gameRecord({ seed, players, firstFaction, rounds, score, routeChoices, replyChoices, variant, preferences, movement, focus }) {
+  return { seed, players, firstFaction, rounds, blueScore: score, routeChoices, replyChoices, variant, preferences, movement, focus }
 }
 
 async function main() {
   const experiment = experiments[mode]
   const count = Number(process.argv[3] ?? experiment?.count)
   if (!experiment || !Number.isInteger(count) || count < 1) throw new Error(`Usage: aiExperiment.mjs ${Object.keys(experiments).join('|')} [map count per split]`)
-  if (['train-v7', 'train-v8'].includes(mode) && count < 4) throw new Error('Need at least four maps for disjoint fitting and validation')
+  if (['train-v7', 'train-v8', 'train-v9'].includes(mode) && count < 4) throw new Error('Need at least four maps for disjoint fitting and validation')
   const { splits, pairings } = experiment
   const folder = await mkdtemp(join(tmpdir(), 'min2world-ai-'))
   try {
     await build({ configFile: false, logLevel: 'error', build: { outDir: folder, minify: false,
       lib: { entry: 'scripts/aiArena.ts', formats: ['es'], fileName: () => 'arena.mjs' } } })
     const arena = pathToFileURL(join(folder, 'arena.mjs')).href
-    const checkpoint = { v3: candidatePath, v4: combatPath, v5: sequencePath, v6: routePath, v7: replyPath, v8: preferencePath }[generation]
+    const checkpoint = { v3: candidatePath, v4: combatPath, v5: sequencePath, v6: routePath, v7: replyPath, v8: preferencePath, v9: focusPath }[generation]
     const model = compare ? JSON.parse(await readFile(checkpoint, 'utf8')) : undefined
     const jobs = []
     for (const split of splits) for (let n = 0; n < count; n++) {
@@ -241,7 +246,7 @@ async function main() {
       await Promise.all(Array.from({ length: concurrency }, () => new Promise((resolve, reject) => {
         const worker = new Worker(new URL(import.meta.url), {
           workerData: { arena, train, paired, combat, trainSequences: mode === 'train-v5', trainRoutes: mode === 'train-v6',
-            trainPreferences: mode === 'train-v8', monitorMovement: mode === 'compare-v8', model },
+            trainPreferences: mode === 'train-v8', trainFocus: mode === 'train-v9', monitorMovement: ['compare-v8', 'compare-v9'].includes(mode), model },
         })
         workers.push(worker)
         const send = () => {
@@ -259,7 +264,14 @@ async function main() {
       })))
     } finally { await Promise.all(workers.map((worker) => worker.terminate())) }
     const errors = results.filter((r) => r.error)
-    if (mode === 'train-v8') {
+    if (mode === 'train-v9') {
+      if (errors.length) throw new Error(JSON.stringify(errors.slice(0, 10)))
+      const { v8Checkpoint, focusFeatures, focusScore } = await import(arena)
+      const { model, summary } = fitFocus(results, v8Checkpoint, focusFeatures, focusScore)
+      await saveReplyRun('train', results, model, summary, generation, v8Checkpoint)
+      await writeFile(checkpoint, JSON.stringify(model, null, 2) + '\n')
+      console.log(JSON.stringify(summary))
+    } else if (mode === 'train-v8') {
       if (errors.length) throw new Error(JSON.stringify(errors.slice(0, 10)))
       const { v7Checkpoint } = await import(arena)
       const { model, summary } = fitReplyPreferences(results, v7Checkpoint)
@@ -316,9 +328,12 @@ async function main() {
         await mkdir(sampleDir, { recursive: true })
         const games = results.map(gameRecord)
         const summary = generation === 'v3' ? undefined : reportCombatScores(games, splits)
-        if (generation === 'v8') {
-          summary.movementVsParent = summarizeMovement(games.filter((g) => g.players.includes('v7')))
-          await saveReplyRun('evaluation', games, model, summary, generation, (await import(arena)).v7Checkpoint)
+        if (generation === 'v8' || generation === 'v9') {
+          const parent = generation === 'v9' ? 'v8' : 'v7'
+          summary.movementVsParent = summarizeMovement(games.filter((g) => g.players.includes(parent)))
+          if (generation === 'v9') summary.focus = Object.fromEntries(['opportunities', 'eligible', 'protected', 'used', 'kills', 'usedWait', 'usedRetreat']
+            .map((key) => [key, games.reduce((n, game) => n + game.focus[key], 0)]))
+          await saveReplyRun('evaluation', games, model, summary, generation, (await import(arena))[parent + 'Checkpoint'])
         }
         else if (generation === 'v7') await saveReplyRun('evaluation', games, model, summary)
         else await writeFile(new URL(`evaluation-${generation}.jsonl`, sampleDir), games.map((game) => JSON.stringify(game)).join('\n') + '\n')
@@ -329,7 +344,7 @@ async function main() {
 
 if (isMainThread) await main()
 else {
-  const { match, disagreements, sequenceGame, routeGame, preferenceGame, v3Checkpoint } = await import(workerData.arena)
+  const { match, disagreements, sequenceGame, routeGame, preferenceGame, focusGame, v3Checkpoint } = await import(workerData.arena)
   parentPort.on('message', ({ job, index }) => {
     try {
       let result
@@ -337,6 +352,7 @@ else {
         const model = { ...v3Checkpoint, replies: replyWeights[job.variant] }
         result = { ...match(job.seed, job.players, false, index, model), variant: job.variant }
       } else if (workerData.trainPreferences) result = preferenceGame(job.seed, job.players, index)
+      else if (workerData.trainFocus) result = focusGame(job.seed, job.players, index)
       else if (workerData.trainRoutes) result = routeGame(job.seed, job.players, index)
       else if (workerData.trainSequences) result = sequenceGame(job.seed, job.players, index)
       else if (workerData.paired) result = disagreements(job.seed, job.players, index, workerData.combat)

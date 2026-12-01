@@ -5,7 +5,7 @@ import { getHexDistance, positionKey } from './hex'
 import { getReachablePositionCosts } from './movement'
 import { applyReachableMove, gameReducer } from './reducer'
 import { getSiteOccupiedPositions } from './siteFootprint'
-import type { Evaluator, ReplyModel, RouteModel } from './tacticalEvaluation'
+import type { Evaluator, FocusModel, FocusOption, ReplyModel, RouteModel } from './tacticalEvaluation'
 import type { GameAction, GameState, Position, Unit } from './types'
 
 type Command = Extract<GameAction, { type: 'unitSelected' | 'unitMoved' | 'unitAttacked' | 'siteAttacked' | 'unitWaited' }>
@@ -244,6 +244,63 @@ function chooseAttackRoute(root: GameState, commands: Command[], evaluate: Evalu
   return best
 }
 
+export const focusFeatures = ['bias', 'targetKilled', 'targetHpRemoved', 'attackersHpLost', 'weakestAttackerHp', 'replyLoss']
+
+export function focusScore(features: number[], model: Pick<FocusModel, 'weights'>) {
+  return Math.max(-1, Math.min(1, features.reduce((sum, x, i) => sum + x * model.weights[i], 0)))
+}
+
+export function focusMovement(root: GameState, attackerId: string, targetId: string, quiet: readonly GameAction[]) {
+  const origin = root.units.find((u) => u.id === attackerId)!.position
+  const targetTile = root.units.find((u) => u.id === targetId)!.position
+  const move = quiet.find((a) => a.type === 'unitMoved')
+  const destination = move?.destination ?? origin
+  const change = getHexDistance(destination, targetTile) - getHexDistance(origin, targetTile)
+  const movement: FocusOption['movement'] = !move ? 'wait' : change > 0 ? 'retreat' : change < 0 ? 'advance' : 'lateral'
+  return { origin, destination, targetTile, movement }
+}
+
+// Consider a change only for the unit the parent actually moves or waits with.
+// Generate the second attack on the board left by the first, including occupancy and counterattacks.
+function chooseFocus(root: GameState, quiet: Command[], evaluate: Evaluator) {
+  const last = quiet.at(-1)!
+  if (last.type !== 'unitWaited' && last.type !== 'unitMoved') return quiet
+  let best: { first: TacticalCandidate; second: TacticalCandidate; target: Unit; ally: Unit; killed: boolean; value: number } | undefined
+  for (const first of tacticalCandidates(root, last.unitId, true)) {
+    const attack = first.commands.at(-1)!
+    if (attack.type !== 'unitAttacked' || first.state.phase !== 'playing' ||
+        !first.state.units.some((u) => u.id === attack.defenderId)) continue
+    const target = root.units.find((u) => u.id === attack.defenderId)!
+    for (const second of tacticalCandidates(first.state, undefined, true)) {
+      const follow = second.commands.at(-1)!
+      if (follow.type !== 'unitAttacked' || follow.defenderId !== target.id || follow.attackerId === last.unitId) continue
+      const killed = !second.state.units.some((u) => u.id === target.id)
+      if (best?.killed && !killed) continue
+      const value = evaluate(second.state, root.activeFactionId)
+      if (!best || (killed && !best.killed) || value > best.value) {
+        best = { first, second, target, ally: root.units.find((u) => u.id === follow.attackerId)!, killed, value }
+      }
+    }
+  }
+  if (!best) return quiet
+  const end = best.second.state
+  const attacker = root.units.find((u) => u.id === last.unitId)!
+  const hp = (u: Unit) => (end.units.find((other) => other.id === u.id)?.hp ?? 0) / u.maxHp
+  const risk = replyRisk(end, root, evaluate)
+  const worst = Math.min(risk.single, risk.field, risk.capital)
+  const features = [1, Number(best.killed), best.target.hp / best.target.maxHp - hp(best.target),
+    attacker.hp / attacker.maxHp + best.ally.hp / best.ally.maxHp - hp(attacker) - hp(best.ally),
+    Math.min(hp(attacker), hp(best.ally)), Math.min(4, Math.max(0, best.value - worst))]
+  const geometry = focusMovement(root, attacker.id, best.target.id, quiet)
+  const option: FocusOption = { ...geometry, first: best.first.commands, second: best.second.commands, quiet, features,
+    target: best.target.id, attackers: [attacker.id, best.ally.id], capitalLost: worst === -Infinity }
+  const model = evaluate.focus
+  const eligible = geometry.movement === 'wait' || geometry.movement === 'retreat'
+  const used = eligible && !option.capitalLost && !!model && focusScore(features, model) > model.margin
+  evaluate.recordFocus?.(root, option, used)
+  return used ? [...best.first.commands, ...best.second.commands] : quiet
+}
+
 export function tacticalCommands(state: GameState, evaluate: Evaluator, random?: () => number) {
   const first: Line[] = []
   for (const candidate of tacticalCandidates(state)) {
@@ -272,7 +329,9 @@ export function tacticalCommands(state: GameState, evaluate: Evaluator, random?:
     leaves.sort((left, right) => right.value - left.value)
   }
   const index = random && random() < 0.15 ? Math.floor(random() * leaves.length) : 0
-  return chooseAttackRoute(state, ranked[index].first, evaluate)
+  const commands = chooseAttackRoute(state, ranked[index].first, evaluate)
+  if (evaluate.recordFocus || (evaluate.focus && evaluate.focus.margin < 1)) return chooseFocus(state, commands, evaluate)
+  return commands
 }
 
 export function planCommands(state: GameState, evaluate?: Evaluator, random?: () => number): AiDecision[] {

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { build, preview } from 'vite'
 
 const args = process.argv.slice(2)
-const checkpoints = { '--v4': 'quickAiCombatModel.json', '--v5': 'quickAiSequenceModel.json', '--v6': 'quickAiRouteModel.json', '--v7': 'quickAiReplyModel.json', '--v8': 'quickAiPreferenceModel.json' }
+const checkpoints = { '--v4': 'quickAiCombatModel.json', '--v5': 'quickAiSequenceModel.json', '--v6': 'quickAiRouteModel.json', '--v7': 'quickAiReplyModel.json', '--v8': 'quickAiPreferenceModel.json', '--v9': 'quickAiFocusModel.json' }
 const version = args.find((arg) => Object.hasOwn(checkpoints, arg))
 const chrome = args.find((arg) => arg !== version) || process.env.CHROME_BIN
 if (!chrome) throw new Error('Pass the path to Chrome/Chromium or set CHROME_BIN')
